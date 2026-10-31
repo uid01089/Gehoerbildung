@@ -3,6 +3,30 @@
 
 export const noteManifest = {
   notes: [
-    // No MP3 assets yet — add files named <NoteName><Octave>.mp3 (e.g. Fis3.mp3) to public/assets/.
+    { name: 'F', octave: 2 },
+    { name: 'Fis', octave: 2 },
+    { name: 'G', octave: 2 },
+    { name: 'Gis', octave: 2 },
+    { name: 'A', octave: 2 },
+    { name: 'Ais', octave: 2 },
+    { name: 'H', octave: 2 },
+    { name: 'C', octave: 3 },
+    { name: 'Cis', octave: 3 },
+    { name: 'D', octave: 3 },
+    { name: 'Dis', octave: 3 },
+    { name: 'E', octave: 3 },
+    { name: 'F', octave: 3 },
+    { name: 'Fis', octave: 3 },
+    { name: 'G', octave: 3 },
+    { name: 'Gis', octave: 3 },
+    { name: 'A', octave: 3 },
+    { name: 'Ais', octave: 3 },
+    { name: 'H', octave: 3 },
+    { name: 'C', octave: 4 },
+    { name: 'Cis', octave: 4 },
+    { name: 'D', octave: 4 },
+    { name: 'Dis', octave: 4 },
+    { name: 'E', octave: 4 },
+    { name: 'F', octave: 4 },
   ],
 } as const;

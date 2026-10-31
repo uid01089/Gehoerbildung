@@ -2,10 +2,10 @@
 
 |             |                                                                                                                                                                                                                                                                                            |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Version** | 0.3                                                                                                                                                                                                                                                                                        |
+| **Version** | 0.4                                                                                                                                                                                                                                                                                        |
 | **Datum**   | 2026-10-31                                                                                                                                                                                                                                                                                 |
-| **Status**  | Entwurf — zur Freigabe vorgelegt                                                                                                                                                                                                                                                           |
-| **Basis**   | `doc/requirements.md` v0.3 (freigabefähig) und `doc/architecture.md` v0.4 (freigegeben). Die Architektur-Entscheidungen D1–D5 (Vanilla TypeScript + Vite, PWA mit Precache-SW, Vitest + Playwright, Standard-Tonumfang F3–F4, keine fertige Library E9) werden als verbindlich übernommen. |
+| **Status**  | Entwurf — zur Freigabe vorgelegt (Nutzerentscheid 2026-10-31: Tastenton-Priorität, REQ-042 — eingearbeitet)                                                                                                                                                                                |
+| **Basis**   | `doc/requirements.md` v0.4 (freigabefähig) und `doc/architecture.md` v0.5 (freigegeben). Die Architektur-Entscheidungen D1–D5 (Vanilla TypeScript + Vite, PWA mit Precache-SW, Vitest + Playwright, Standard-Tonumfang F3–F4, keine fertige Library E9) werden als verbindlich übernommen. |
 
 ---
 
@@ -135,7 +135,7 @@ flowchart TD
     APPCORE --> COUNTERS
     APPCORE -->|"Fachwerte"| MUSIC
     APPCORE -->|"Ereignisse · render-Aufrufe"| VIEWS
-    VIEWS -->|"Handler: onKeyPress · onGameStart · onRangeSelected · onLabelsToggled"| APPCORE
+    VIEWS -->|"Handler: onKeyPress · onKeyRelease · onGameStart · onRangeSelected · onLabelsToggled"| APPCORE
     APPCORE -.->|"Verträge"| TYPES
     VIEWS -.->|"nur Typen"| TYPES
     ENGINE -.->|"implementiert AudioEngine-Vertrag"| TYPES
@@ -290,12 +290,13 @@ export type Random = () => number; // AA-4: Standard Math.random, injizierbar
 export type GameEvent =
   | { kind: 'gameStarted'; notePool: readonly Note[] } // Zielauswahl-Universum (Bereich ∩ verfügbar), ≥ 2
   | { kind: 'attempt'; note: Note } // jeder Tastendruck (auch im freien Spiel, DD-3)
+  | { kind: 'keyReleased' } // Loslassen des letzten gehaltenen Kontakts (REQ-042, Nutzerentscheid 2026-10-31)
   | { kind: 'gameEnded' }; // Anlass entscheidet der Kern (§7, §8)
 
 export type CounterEvent = 'countersReset' | 'roundStarted' | 'roundCorrect';
 
 export type GameEffect =
-  | { kind: 'playNotes'; notes: readonly Note[] } // Reihenfolge signifikant (REQ-042, A-4)
+  | { kind: 'playNotes'; notes: readonly Note[] } // im Normalfluss einstimmig (REQ-042, Nutzerentscheid 2026-10-31)
   | { kind: 'counters'; event: CounterEvent };
 ```
 
@@ -307,11 +308,18 @@ export function reduceGameState(
 ): { state: GameState; effects: readonly GameEffect[] };
 ```
 
-- **Ein Übergang erzeugt höchstens einen Wiedergabe-Auftrag** (DD-5): beim
-  korrekten Versuch ist die Tonfolge `[target, attempt, next]` (alter Zielton,
-  Tastenton, neuer Zielton) **ein** Auftrag — die Engine darf die
-  Nachfolge-Runde nicht als neuen, abbrechenden Auftrag behandeln
-  (architecture.md §6 Hinweis „Ton–Ton–neuer Ton“).
+- **Ein Übergang erzeugt höchstens einen Wiedergabe-Auftrag** (DD-5); seit dem
+  **Nutzerentscheid 2026-10-31** ist jeder Auftrag im Normalfluss
+  **einstimmig** (REQ-042): beim Drücken der Tastenton (allein, sofort), beim
+  Loslassen einer offenen Runde der Zielton erneut (`keyReleased` →
+  `[targetNote]`; nach korrektem Versuch der **neue** Zielton, REQ-044 AC2).
+  Die frühere Drei-Ton-Folge `[target, attempt, next]` ist entfallen; die
+  Slot-Sequenz-Mechanik der Engine bleibt als Infrastruktur erhalten, liegt im
+  Normalfluss aber brach (§6.2, DD-5).
+- `keyReleased` ändert nie den Zustand und berührt nie die Zähler: im `idle`
+  (freies Spiel) entstehen **keine** Effekte (kein Referenzton vorhanden,
+  REQ-011/REQ-022 unverändert), in `firstAttempt`/`retry` genau
+  `playNotes([targetNote])`.
 - Zielton-Ziehung: gleichverteilt aus `notePool`, **ohne** den bisherigen
   `targetNote`, sofern ein vorheriger existiert (REQ-044 AC2; bei
   notePool-Größe 2 deterministisch der andere Ton). Vorbedingung
@@ -320,16 +328,18 @@ export function reduceGameState(
 
 ### 4.5 Übergangstabelle (konkretisiert architecture.md §6)
 
-| Von              | Ereignis             | Nach                                                     | Effekte (in Reihenfolge)                                                                           |
-| ---------------- | -------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| any              | `gameStarted`        | `firstAttempt` (Zielton gezogen, feedback `none`)        | `countersReset`, `roundStarted`, `playNotes([targetNote])` — REQ-047 AC2                           |
-| `idle`           | `attempt`            | `idle`                                                   | `playNotes([note])` — freies Spiel (S1, DD-3), Zähler unverändert (REQ-047 AC1)                    |
-| `firstAttempt`   | `attempt` = Zielton  | `firstAttempt` (neuer Zielton ≠ alt, feedback `correct`) | `roundCorrect`, `roundStarted`, `playNotes([target, attempt, next])` — REQ-043 AC1, REQ-044        |
-| `firstAttempt`   | `attempt` ≠ Zielton  | `retry` (Zielton unverändert, `missed`)                  | `playNotes([target, attempt])` — REQ-045, keine Zählerwirkung                                      |
-| `retry`          | `attempt` = Zielton  | `firstAttempt` (neuer Zielton ≠ alt, `correct`)          | `roundStarted`, `playNotes([target, attempt, next])` — **kein** `roundCorrect` (A-10, REQ-043 AC2) |
-| `retry`          | `attempt` ≠ Zielton  | `retry` (`missed`)                                       | `playNotes([target, attempt])` — REQ-050 AC1                                                       |
-| any              | `gameEnded`          | `idle`                                                   | keine (Kern entscheidet Anlass/Verfügbarkeit, §7/§8)                                               |
-| `idle`/`round-*` | ungültiger Tonumfang | unverändert                                              | keine (Kern meldet, REQ-031 AC3 — kein Maschinen-Ereignis)                                         |
+| Von                    | Ereignis             | Nach                                                     | Effekte (in Reihenfolge)                                                                                                                           |
+| ---------------------- | -------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| any                    | `gameStarted`        | `firstAttempt` (Zielton gezogen, feedback `none`)        | `countersReset`, `roundStarted`, `playNotes([targetNote])` — REQ-047 AC2                                                                           |
+| `idle`                 | `attempt`            | `idle`                                                   | `playNotes([note])` — freies Spiel (S1, DD-3), Zähler unverändert (REQ-047 AC1)                                                                    |
+| `firstAttempt`         | `attempt` = Zielton  | `firstAttempt` (neuer Zielton ≠ alt, feedback `correct`) | `roundCorrect`, `roundStarted`, `playNotes([attempt])` — Tastenton allein (REQ-042), REQ-043 AC1/REQ-044                                           |
+| `firstAttempt`         | `attempt` ≠ Zielton  | `retry` (Zielton unverändert, `missed`)                  | `playNotes([attempt])` — Tastenton allein (REQ-042), REQ-045, keine Zählerwirkung                                                                  |
+| `retry`                | `attempt` = Zielton  | `firstAttempt` (neuer Zielton ≠ alt, `correct`)          | `roundStarted`, `playNotes([attempt])` — **kein** `roundCorrect` (A-10, REQ-043 AC2)                                                               |
+| `retry`                | `attempt` ≠ Zielton  | `retry` (`missed`)                                       | `playNotes([attempt])` — Tastenton allein, REQ-050 AC1                                                                                             |
+| `idle`                 | `keyReleased`        | `idle`                                                   | keine — freies Spiel hat keinen Referenzton (REQ-042 AC4)                                                                                          |
+| `firstAttempt`/`retry` | `keyReleased`        | unverändert                                              | `playNotes([targetNote])` — Zielton erneut; Ablöse schneidet den klingenden Tastenton ab (REQ-042 AC2); kein Zustands-/Zähler-Effekt (REQ-042 AC3) |
+| any                    | `gameEnded`          | `idle`                                                   | keine (Kern entscheidet Anlass/Verfügbarkeit, §7/§8)                                                                                               |
+| `idle`/`round-*`       | ungültiger Tonumfang | unverändert                                              | keine (Kern meldet, REQ-031 AC3 — kein Maschinen-Ereignis)                                                                                         |
 
 Die Maschine als Diagramm (Effektdetails stehen in der Tabelle):
 
@@ -342,10 +352,13 @@ stateDiagram-v2
     [*] --> idle
     idle --> firstAttempt : gameStarted — countersReset · roundStarted · playNotes([targetNote])
     idle --> idle : attempt — freies Spiel, playNotes([note])
-    firstAttempt --> firstAttempt : attempt = targetNote — roundCorrect · roundStarted · playNotes([target, attempt, next])
-    firstAttempt --> retry : attempt ≠ targetNote — playNotes([target, attempt])
-    retry --> firstAttempt : attempt = targetNote — roundStarted, KEIN roundCorrect (A-10) · playNotes([target, attempt, next])
-    retry --> retry : attempt ≠ targetNote — playNotes([target, attempt])
+    idle --> idle : keyReleased — keine Wirkung (kein Referenzton)
+    firstAttempt --> firstAttempt : attempt = targetNote — roundCorrect · roundStarted · playNotes([attempt])
+    firstAttempt --> retry : attempt ≠ targetNote — playNotes([attempt])
+    retry --> firstAttempt : attempt = targetNote — roundStarted, KEIN roundCorrect (A-10) · playNotes([attempt])
+    retry --> retry : attempt ≠ targetNote — playNotes([attempt])
+    firstAttempt --> firstAttempt : keyReleased — playNotes([targetNote]) (Zielton erneut)
+    retry --> retry : keyReleased — playNotes([targetNote]) (Zielton erneut)
     firstAttempt --> idle : gameEnded
     retry --> idle : gameEnded
 ```
@@ -423,8 +436,9 @@ export interface RangePreparation {
 - **Ablöse (Interrupt):** ein neuer Auftrag stoppt die laufende Kette
   **sofort** (Fade ≈ 15 ms, `INTERRUPT_FADE_SECONDS`, gegen Klicken) und
   startet **sofort** — kein eingefügter Abstand (REQ-022 AC1/AC2). Gilt für
-  freies Spiel, Spielstart und neuen Versuch während laufender
-  Vergleichssequenz (AA-2).
+  freies Spiel, Spielstart, jeden neuen Versuch während laufender Wiedergabe
+  (AA-2) **und für die Zielton-Wiederholung beim Loslassen** (REQ-042:
+  die Ablöse schneidet einen noch klingenden Tastenton ab).
 - **Slot-Sequenz (innerhalb eines Auftrags):** Ton i erhält ein festes
   Zeitfenster von `SEQUENCE_GAP_SECONDS` (DD-1, 0,4 s), geplant über
   `AudioContext`-Zeit (samplegenau): Slot i+1 wird beim Beginn von Slot i auf
@@ -432,35 +446,47 @@ export interface RangePreparation {
   ~40 ms Fade-out (`SLOT_FADE_SECONDS`) exakt auf den Beginn von Slot i+1
   ausgetaktet. Ergebnis: **nie zwei Töne gleichzeitig hörbar** (REQ-022 AC3,
   strikt — auch keine Ausklang-Überlappung), Tempo unabhängig von
-  Dateilängen.
+  Dateilängen. **Seit dem Nutzerentscheid 2026-10-31 liegt diese Mechanik im
+  Normalfluss brach:** alle Maschinen-Aufträge sind einstimmig (Tastenton beim
+  Drücken, Zielton beim Loslassen, REQ-042); die Slot-Unterstützung bleibt als
+  Engine-Infrastruktur erhalten (Auftragsform `playNotes(notes)` unverändert).
 - **Hold bei undekodiertem Ton:** ist der Puffer eines Slots noch nicht bereit,
   hält die Kette an dem Slot; der Ton startet bei Dekodierabschluss
-  („play-when-ready“), die Folgeslots folgen mit `SEQUENCE_GAP_SECONDS` ab dem
+  („play-when-ready"), die Folgeslots folgen mit `SEQUENCE_GAP_SECONDS` ab dem
   tatsächlichen Beginn. Betrifft nur den Startzeitraum bzw. Lazy-Modus.
 - **Dekodierfehler im Auftrag:** `onNoteError(note)` feuert, der Ton entfällt
   aus der Kette, die Rest-Kette läuft weiter (einzelner Zielton ⇒ Kette endet).
 - **Puffer-Cache:** `Map<Note, AudioBuffer>` pro Ton; kein Eviction;
   Bereichswechsel dekodiert nur neue Töne (architecture.md §7). Begründung DD-2.
 
-Korrekt-Versuch-Fall (drei Töne als **ein** Auftrag) und Abbruch durch einen
-weiteren Versuch:
+Drücken/Loslassen-Fluss während einer offenen Runde (Nutzerentscheid
+2026-10-31, REQ-042) und Abbruch durch einen weiteren Versuch:
 
 ```mermaid
 sequenceDiagram
     participant U as Nutzer
     participant C as AppCore
+    participant M as GameMachine
     participant E as AudioEngine
-    U->>C: Tastendruck — Versuch, korrekt
-    C->>E: playNotes([target, attempt, next]) — EIN Auftrag, DD-5
-    E->>E: t=0 — Ton 1 Zielton startet, Slot 0,4 s
-    E->>E: t=0,4 — Fade-out Ton 1 (40 ms), Ton 2 Tastenton startet
-    E->>E: t=0,8 — Fade-out Ton 2 (40 ms), Ton 3 neuer Zielton startet
-    Note over U,E: Korrekt-Fall — Ton–Ton–neuer Ton (architecture.md §6)
-    alt weiterer Tastendruck während laufender Sequenz (AA-2)
+    U->>C: Tastendruck — Versuch (Bewertung/Zähler beim Drücken)
+    C->>M: attempt(note)
+    M-->>C: neuer Zustand + Effekte (max. ein Auftrag)
+    C->>E: playNotes([note]) — NUR der Tastenton, sofort (Ablöse)
+    Note over U,E: Drücken: Tastenton-Priorität (REQ-042 AC1); Bewertung rein visuell (REQ-043 AC3)
+    U->>C: Loslassen des letzten gehaltenen Kontakts
+    C->>M: keyReleased
+    M-->>C: Zustand unverändert + Effekt [targetNote] (nur bei offener Runde)
+    C->>E: playNotes([targetNote]) — Zielton erneut; Ablöse schneidet den Tastenton ab
+    Note over U,E: Loslassen: Zielton-Wiederholung (REQ-042 AC2); im freien Spiel keine Wirkung (AC4)
+    alt weiterer Tastendruck während laufender Wiedergabe (AA-2)
         U->>C: Tastendruck — neuer Versuch
-        C->>E: playNotes([target, attempt]) — Ablöse: laufende Sequenz sofort abgebrochen
+        C->>E: playNotes([neuer Tastenton]) — Ablöse: laufende Wiedergabe sofort abgebrochen
     end
 ```
+
+Nach einem **korrekten** Versuch endet die Runde und die Maschine zieht den
+nächsten Zielton (≠ vorheriger, REQ-044 AC2); das Loslassen repliziert dann
+bereits den **neuen** Zielton (`keyReleased` → `[nextTargetNote]`).
 
 ### 6.3 Vor-Dekodierung und Lazy-Modus (OF-A-4 → DD-2)
 
@@ -532,6 +558,7 @@ export interface AppView {
 export interface AppCore {
   startSession(): void; // Fluss S5 (§7.3)
   onKeyPress(note: Note): void;
+  onKeyRelease(): void; // Loslassen des letzten Kontakts: Zielton erneut bei offener Runde (REQ-042)
   onGameStart(): void;
   onRangeSelected(range: PitchRange): void;
   onLabelsToggled(): void;
@@ -563,7 +590,7 @@ wie „Zähler kurz 0/0“ erscheinen nie im DOM). Der Ereignisfluss:
 
 ```mermaid
 flowchart LR
-    IN["UI-Ereignis: onKeyPress · onGameStart · onRangeSelected · onLabelsToggled"] --> CORE["AppCore"]
+    IN["UI-Ereignis: onKeyPress · onKeyRelease · onGameStart · onRangeSelected · onLabelsToggled"] --> CORE["AppCore"]
     CORE -->|"reduceGameState(state, event, random)"| MACHINE["GameMachine"]
     MACHINE -->|"neues GameState + GameEffect-Liste"| CORE
     CORE -->|"playNotes"| ENGINE["AudioEngine"]
@@ -581,7 +608,9 @@ flowchart LR
   `unlock()`; Ton nicht in `playableNotes` → `showMessage('noteUnavailable')`,
   **kein** stummes Spiel (REQ-020 AC2); sonst
   `reduceGameState(game, { kind: 'attempt', note }, random)` → Effekte
-  ausführen → render.
+  ausführen → render. Das **Loslassen** des Kontakts (Freigabe des letzten
+  gehaltenen Zeigers, REQ-042 AC4) erzeugt im `idle` keine Effekte — der Kern
+  ruft die Maschine gar nicht auf.
 - **S2 — Spielstart-Button:** `unlock()`; wenn eine Bereichsvorbereitung
   noch läuft (`preparationRunId` noch nicht abgeschlossen, §8) oder
   `startPending` bereits gesetzt ist → `startPending = true`
@@ -591,9 +620,14 @@ flowchart LR
   → Effekte (`countersReset`, `roundStarted`, `playNotes([targetNote])`).
   Der Zielton wird **nicht** hervorgehoben (REQ-040 AC2 — strukturell: es
   existiert im Code keine Hervorhebungslogik).
-- **S3 — Versuch während Runde:** wie S1; bei korrektem Versuch enthält der
-  eine Auftrag die Sequenz `[target, attempt, next]` (kein Ablöse-Bruch
-  zwischen den drei Tönen, nur Slots — architecture.md §5 S3).
+- **S3 — Versuch während Runde:** wie S1; der Tastenton spielt **allein und
+  sofort** (einstelliger Auftrag `[attempt]`, Ablöse bricht die laufende
+  Wiedergabe ab — REQ-042 AC1, Nutzerentscheid 2026-10-31); Bewertung und
+  Zähler geschehen vollständig beim Drücken. Beim **Loslassen des letzten
+  gehaltenen Kontakts** (View-Erkennung, §9.3) → `onKeyRelease` →
+  `keyReleased` → `playNotes([targetNote])`: der Zielton ertönt erneut; nach
+  korrektem Versuch bereits der **neue** Zielton der Folgerunde (REQ-044 AC2).
+  Das Loslassen ändert Zustand/Zähler nicht (REQ-042 AC3).
 - **S4 — Tonumfang-Wechsel** (REQ-030/031/032, A-11):
   1. `validateRange` → `invalid`: Meldung (`rangeReversed` /
      `rangeTooShort`), **keine Änderung** — alte Einstellung bleibt wirksam
@@ -657,12 +691,15 @@ ist die samplegenaue Slot-Planung in der Engine).
 | Szenario                                                      | Regel                                                                                                                                                                                       |
 | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Tastendruck während laufender Einzelwiedergabe (freies Spiel) | **Ablöse:** laufender Ton sofort (~15 ms Fade) gestoppt, neuer Ton sofort (REQ-022 AC1/AC2)                                                                                                 |
-| Tastendruck während laufender Vergleichssequenz               | **Versuch** (REQ-041 AC1, AA-2): Sequenz sofort abgebrochen; neue Sequenz `[target, neuer Tastenton]` startet sofort; `SEQUENCE_GAP_SECONDS` gilt nur innerhalb der Sequenz                 |
+| Tastendruck während laufender Wiedergabe (Runde offen)        | **Versuch** (REQ-041 AC1, AA-2): Ablöse sofort; **nur der Tastenton** spielt (REQ-042 AC1, Nutzerentscheid 2026-10-31); Bewertung/Zähler beim Drücken                                       |
+| Loslassen des letzten Kontakts bei offener Runde              | **Zielton erneut** (`keyReleased` → `playNotes([targetNote])`, REQ-042 AC2): Ablöse schneidet den klingenden Tastenton ab; kein Zustands-/Zähler-Effekt (REQ-042 AC3)                       |
+| Loslassen im freien Spiel                                     | keine Wirkung — kein Referenzton vorhanden (REQ-042 AC4; der Ton klingt natürlich aus, REQ-011/REQ-022 unverändert)                                                                         |
+| Loslassen bei mehreren gehaltenen Kontakten („Akkord")        | die Zielton-Wiederholung feuert erst, wenn der **letzte** gehaltene Kontakt endet (§9.3); jeder Kontakt bleibt eigener Versuch                                                              |
 | Spielstart-Button während Wiedergabe/Runde                    | Neues Spiel: `gameStarted`; `playNotes([targetNote])` löst Ablöse aus; Zähler-Zurücksetzen im selben Übergang (REQ-047 AC2)                                                                 |
 | Tonumfang-Wechsel während Runde                               | `gameEnded` → `idle`; Vorbereitung; danach `gameStarted` (neues Spiel, A-11/REQ-032 AC2); alte Wiedergabe gestoppt; Übergangszeitraum = freies Spiel                                        |
 | Tonumfang-Wechsel während Wiedergabe                          | `stopPlayback()`; altes Spiel ggf. beendet (Zeile oben)                                                                                                                                     |
 | Mehrfach-Spielstart während Vorbereitung                      | `startPending` merkt **einen** ausstehenden Start; erneuter Druck ist No-op                                                                                                                 |
-| Tastendruck während Vorbereitung                              | sofort verarbeitet (freies Spiel; undekodierter Ton spielt „play-when-ready“, §6.2)                                                                                                         |
+| Tastendruck während Vorbereitung                              | sofort verarbeitet (freies Spiel; undekodierter Ton spielt „play-when-ready", §6.2)                                                                                                         |
 | Tonumfang-Wechsel während laufender Vorbereitung              | **Stale-Schutz:** der Kern führt eine monoton steigende `preparationRunId`; ein Resolve mit alter Nummer wird verworfen — nur die letzte Vorbereitung gilt; neuer Auftrag ersetzt den alten |
 | Auftrag während gehaltener Kette (Dekodier-Warteschlange)     | gehaltene Kette wird verworfen, neuer Auftrag übernimmt; laufende Dekodierung füllt nur den Cache                                                                                           |
 | Zielton-Ziehung bei notePool-Größe 2                          | Folgeton deterministisch der andere Ton (REQ-044 AC2, konsistent REQ-031 AC2)                                                                                                               |
@@ -728,17 +765,31 @@ Button-Label und Anzeigetexte sind deutsche UI-Strings aus `ui/texts.ts`
   (`renderKeyboard`); ein Neuaufbau pro Ereignis würde Pointer-Capture
   während einer Geste zerstören.
 
-### 9.3 Eingabe (REQ-013)
+### 9.3 Eingabe (REQ-013, REQ-042)
 
 - **Event-Delegation** am Tastatur-Container: `pointerdown` (nur primäre
   Taste/Finger/Stift) → `closest('[data-note]')` → `onKeyPress`.
 - **Kein** `click`-Listener ⇒ kein Doppel-Feuer aus Touch+Click (REQ-013 AC2);
   `pointerdown` feuert genau einmal pro Kontakt ⇒ **kein Auto-Repeat** bei
-  gehaltenem Finger (REQ-013 AC2).
+  gehaltenem Finger (REQ-013 AC2). Keine Tastatur-(Enter/Leertaste)-Aktivierung
+  — Pointer-only (OF-A-5).
+- **Loslassen-Erkennung (REQ-042, Nutzerentscheid 2026-10-31):** jede View
+  merkt die Pointer-Ids ihrer Tastenkontakte in einem Set; `pointerup` und
+  `pointercancel` werden auf **Window-Ebene** gehört (blubbern von jedem
+  Element hoch) und entfernen die Id. Nur wenn der **letzte** gehaltene Kontakt
+  endet, ruft die View `handlers.onKeyRelease` (Zielton-Wiederholung bei
+  offener Runde, REQ-042 AC2; im freien Spiel wirkungslos, AC4). Nicht
+  verfolgte Zeiger (z. B. Klicks auf Steuerungen) werden ignoriert.
+  **Alternative verworfen:** `setPointerCapture` je Druck — mehr
+  Buchführung (Freigabe, Ausnahmen) ohne Mehrwert; Window-Listener sind
+  robust, wenn der Zeiger die Taste während der Geste verlässt, und berühren
+  `touch-action: pan-x` nicht.
 - **`touch-action: pan-x`** auf Tasten und Bereich: horizontales Ziehen scrollt
   den Bereich, Antippen spielt. Bekannter Trade-off (dokumentiert): beginnt
   eine Scroll-Geste auf einer Taste, ist der anfängliche `pointerdown` bereits
-  ausgelöst (Ton bzw. Versuch). Alternativen verworfen: Auslösen bei
+  ausgelöst (Ton bzw. Versuch); der `pointercancel` der Scroll-Übernahme zählt
+  als Loslassen des Kontakts (Zielton-Wiederholung bei offener Runde).
+  Alternativen verworfen: Auslösen bei
   `pointerup` nach Bewegungsprüfung (spürbare Latenz, NFR-002-Gefühl);
   separater Scroll-Streifen (zusätzliche UI, unüblich). Scrollen ist nur bei
   sehr großen Umfängen nötig — seltener Fall.
@@ -824,10 +875,14 @@ Timer, REQ-043 AC3 erfüllt.
 
 ### DD-5 — Ein Wiedergabe-Auftragstyp (`playNotes`) statt Einzelton + Sequenz
 
-**Begründung:** ein Kündigungs-/Warteschlangenpfad; der korrekte Versuch ist
-**eine** Sequenz `[target, attempt, next]` (architecture.md §6) und darf vom
-Nachfolge-Zielton nicht als neuer, abbrechender Auftrag getrennt werden.
-Missbrauchssicher: die Reihenfolge ist Teil des Auftrags.
+**Begründung:** ein Kündigungs-/Warteschlangenpfad. Seit dem **Nutzerentscheid
+2026-10-31 (REQ-042)** sind alle Aufträge im Normalfluss **einstellig**
+(Tastenton beim Drücken, Zielton beim Loslassen); die frühere Drei-Ton-Sequenz
+`[target, attempt, next]` des korrekten Versuchs ist entfallen. Die
+Slot-Sequenz-Mechanik der Engine bleibt als Infrastruktur erhalten (Auftragsform
+`playNotes(notes)` unverändert), liegt im Normalfluss aber brach — ein
+Mehrfach-Ton-Auftrag bleibt für künftige Bedarfe nutzbar, ohne dass der
+Normalfluss davon abhängt.
 
 ### DD-6 — Neues Spiel nach Tonumfang-Wechsel beginnt nach der Bereichsvorbereitung
 
@@ -877,17 +932,19 @@ hashed URLs) verworfen:** Manifest-/SW-Komplexität ohne Nutzen.
 
 ## 11. Fehler- und Randfälle
 
-| #   | Fall                                            | Verhalten                                                                                                                                                                                                                                                                                            |
-| --- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1   | **Fehlende MP3 (Build-Zeit)**                   | Datei fehlt ⇒ Ton existiert nicht im Manifest ⇒ nie wählbar, nie spielbar (REQ-020 AC2, REQ-030 AC3, AA-1). Build-Prüfung stützt OF-R2-1.                                                                                                                                                            |
-| 2   | **Defekte MP3 (Laufzeit-Dekodierfehler)**       | Vollmodus: `failedNotes` in `RangePreparation`; Lazy-Modus: `onNoteError`. Folgen: Meldung (NFR-007), Taste gesperrt (Druck → Meldung, kein Stummspiel), Ausschluss aus `playableNotes`. Defekter **Zielton** ⇒ Spielabbruch (`gameEnded`) + Meldung `gameAbortedTargetUnavailable`; Zähler bleiben. |
-| 3   | **1-Ton-Umfang**                                | `validateRange` → `tooShort` (REQ-031 AC2, Begründung REQ-044 AC2); alte Einstellung bleibt wirksam (AC3). Degeneriert (Bereich formal ok, aber < 2 spielbare Töne): Kern-Guard verhindert Start mit Meldung `tooFewPlayableNotes`.                                                                  |
-| 4   | **Doppelklick / Re-Press**                      | `pointerdown` je Kontakt genau einmal (REQ-013 AC2); schnelles erneutes Drücken = Ablöse + Neustart der Wiedergabe (REQ-022 AC1), im Spiel = neuer Versuch (REQ-041 AC1).                                                                                                                            |
-| 5   | **Mehrfinger / „Akkord“**                       | Jeder Kontakt eigener `pointerdown`; die Ablöse sorgt dafür, dass nur der zuletzt gedrückte Ton hörbar bleibt (REQ-022 AC3).                                                                                                                                                                         |
-| 6   | **Tab-Wechsel / AudioContext-Unterbrechung**    | Kontext-Zeit friert bei `suspended`; geplante Slots bleiben relativ gültig; bei Rückkehr best-effort `resume()`, sonst stellt der nächste Nutzergeste-Handler (`unlock()`) wieder her; iOS-`interrupted` analog (§6.4).                                                                              |
-| 7   | **Spielstart vor abgeschlossener Vorbereitung** | `startPending` — kein verlorener Klick, Start feuert nach Vorbereitung (§7 S4/S2).                                                                                                                                                                                                                   |
-| 8   | **Tonumfang-Wechsel während Vorbereitung**      | Stale-Schutz über `preparationRunId` (§8); alter Resolve verworfen.                                                                                                                                                                                                                                  |
-| 9   | **Scroll-Geste beginnt auf einer Taste**        | Der anfängliche `touch-action: pan-x`-Trade-off: einmaliger Ton/Versuch; dokumentiert in §9.3.                                                                                                                                                                                                       |
+| #   | Fall                                                           | Verhalten                                                                                                                                                                                                                                                                                                                                                                                                          |
+| --- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 1   | **Fehlende MP3 (Build-Zeit)**                                  | Datei fehlt ⇒ Ton existiert nicht im Manifest ⇒ nie wählbar, nie spielbar (REQ-020 AC2, REQ-030 AC3, AA-1). Build-Prüfung stützt OF-R2-1.                                                                                                                                                                                                                                                                          |
+| 2   | **Defekte MP3 (Laufzeit-Dekodierfehler)**                      | Vollmodus: `failedNotes` in `RangePreparation`; Lazy-Modus: `onNoteError`. Folgen: Meldung (NFR-007), Taste gesperrt (Druck → Meldung, kein Stummspiel), Ausschluss aus `playableNotes`. Defekter **Zielton** ⇒ Spielabbruch (`gameEnded`) + Meldung `gameAbortedTargetUnavailable`; Zähler bleiben.                                                                                                               |
+| 3   | **1-Ton-Umfang**                                               | `validateRange` → `tooShort` (REQ-031 AC2, Begründung REQ-044 AC2); alte Einstellung bleibt wirksam (AC3). Degeneriert (Bereich formal ok, aber < 2 spielbare Töne): Kern-Guard verhindert Start mit Meldung `tooFewPlayableNotes`.                                                                                                                                                                                |
+| 4   | **Doppelklick / Re-Press**                                     | `pointerdown` je Kontakt genau einmal (REQ-013 AC2); schnelles erneutes Drücken = Ablöse + Neustart der Wiedergabe (REQ-022 AC1), im Spiel = neuer Versuch mit Tastenton allein (REQ-041 AC1, REQ-042 AC1). Loslassen bei offener Runde → Zielton erneut (REQ-042 AC2).                                                                                                                                            |
+| 5   | **Mehrfinger / „Akkord"**                                      | Jeder Kontakt eigener `pointerdown` (eigener Versuch); die Ablöse sorgt dafür, dass nur der zuletzt gedrückte Ton hörbar bleibt (REQ-022 AC3). Die Zielton-Wiederholung feuert erst, wenn der **letzte** gehaltene Kontakt gelöst wird (REQ-042 AC5, §9.3) — das Kern-Entscheidung erfolgt über den Rundenzustand, nicht über die Taste.                                                                           |
+| 6   | **Sehr schnelles Loslassen (Auftrag noch im Dekodier-Puffer)** | Akzeptierter Randfall (Nutzerentscheid 2026-10-31): löst die Zielton-Wiederholung einen Press-Auftrag ab, dessen Ton noch „play-when-ready" wartet (§6.2), wird der Tastenton übersprungen und nur der Zielton ertönt — die Ablöse gilt auch für ausstehende Aufträge (`orderRunId`-Check der Engine). Im Vollmodus (Standardbereich) ist der Puffer vordecodiert; der Fall betrifft Lazy-Modus bzw. erste Drucks. |
+| 7   | **Loslassen einer nicht verfügbaren Taste**                    | Der Druck zeigt die Meldung und registriert nichts (REQ-020 AC2); das Loslassen verhält sich wie jedes Loslassen — bei offener Runde ertönt der Zielton erneut (das Kern entscheidet über den Rundenzustand, REQ-042 AC5).                                                                                                                                                                                         |
+| 8   | **Tab-Wechsel / AudioContext-Unterbrechung**                   | Kontext-Zeit friert bei `suspended`; geplante Slots bleiben relativ gültig; bei Rückkehr best-effort `resume()`, sonst stellt der nächste Nutzergeste-Handler (`unlock()`) wieder her; iOS-`interrupted` analog (§6.4).                                                                                                                                                                                            |
+| 9   | **Spielstart vor abgeschlossener Vorbereitung**                | `startPending` — kein verlorener Klick, Start feuert nach Vorbereitung (§7 S4/S2).                                                                                                                                                                                                                                                                                                                                 |
+| 10  | **Tonumfang-Wechsel während Vorbereitung**                     | Stale-Schutz über `preparationRunId` (§8); alter Resolve verworfen.                                                                                                                                                                                                                                                                                                                                                |
+| 11  | **Scroll-Geste beginnt auf einer Taste**                       | Der anfängliche `touch-action: pan-x`-Trade-off: einmaliger Ton/Versuch; der `pointercancel` der Scroll-Übernahme zählt als Loslassen des Kontakts (§9.3).                                                                                                                                                                                                                                                         |
 
 ---
 
@@ -935,7 +992,8 @@ Kurzfahrten (Chromium):
    (REQ-031 AC1–AC3).
 6. Reload: Zähler 0/0, F3–F4 (REQ-056 AC1, REQ-035 AC1).
 7. Touch-Emulation (Pointer): Antippen spielt; gehaltener Finger kein Repeat
-   (REQ-013); PWA-Smoke: Manifest verlinkt, SW registriert (REQ-002).
+   (REQ-013); Loslassen des Kontakts wiederholt den Zielton (REQ-042);
+   PWA-Smoke: Manifest verlinkt, SW registriert (REQ-002).
 
 ### 12.3 Manuelle/gerätebezogene Verifikation (nicht automatisierbar)
 
@@ -956,57 +1014,58 @@ Kurzfahrten (Chromium):
 
 ## 13. Traceability — Anforderungen ↔ Design
 
-| Anforderung                                          | Design-Verortung                                                                       |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| REQ-001 (Browser)                                    | §3 Struktur/Einstieg, §12 (E2E)                                                        |
-| REQ-002 (PWA, Soll)                                  | §3.3 (PWA-Registrierung), DD-9; Details in architecture.md §8/D2                       |
-| REQ-010 (Tastatur-Darstellung)                       | §9.2 (Anordnung weiß/schwarz)                                                          |
-| REQ-011 (Tastendruck spielt MP3)                     | §7 S1/S3, §6.2                                                                         |
-| REQ-012 (Tastaturgröße folgt Umfang)                 | §9.2 (Breiten-/Wachstumsregel), §7 S4                                                  |
-| REQ-013 (Maus/Touch, kein Doppel-Feuer)              | §9.3 (Pointer Events, `touch-action`)                                                  |
-| REQ-020 (MP3 je Ton; fehlende gemeldet)              | §4.3 (Manifest), §6.1 (`failedNotes`, `onNoteError`), §11 (1–2)                        |
-| REQ-021 (Zuordnung Datei ↔ Ton)                      | §4.3 (einziger Konventions-Kenner: NoteCatalog + Build-Skript)                         |
-| REQ-022 (Ablöse, keine Überlagerung)                 | §6.2 (Ablöse + Slots), §8, DD-1/DD-5                                                   |
-| REQ-030 (Tonumfang einstellbar)                      | §4.2, §7 S4 (Auswahl = Manifest-Töne, AA-1)                                            |
-| REQ-031 (Validierung)                                | §4.2 (`validateRange`), §7 S4, §11 (3)                                                 |
-| REQ-032 (sofortige Anpassung; Wechsel → neues Spiel) | §7 S4 (2./3. Schritt), §8, DD-6                                                        |
-| REQ-033 (Zufallsbereich des Spiels)                  | §4.4 (`notePool` = Bereich ∩ verfügbar, gleichverteilt)                                |
-| REQ-035 (Standard F3–F4)                             | §4.2 (`DEFAULT_RANGE`), §7 S5                                                          |
-| REQ-040 (Zufälliger Zielton, keine Hervorhebung)     | §4.5 (gameStarted), §9.2 (strukturell keine Hervorhebung)                              |
-| REQ-041 (Versuche)                                   | §4.5 (`attempt` je Zustand), §8 (auch während Sequenz, AA-2)                           |
-| REQ-042 (Vergleich nacheinander Zielton → Tastenton) | §4.4/§4.5 (`playNotes([target, attempt])`, A-4), §6.2 Slots                            |
-| REQ-043 (Bewertung, Erstversuch-Regel, rein visuell) | §4.4 (Zustandstyp, A-10), §9.4 (Feedback), DD-4                                        |
-| REQ-044 (neue Runde, anderer Zielton)                | §4.4 (Ziehung ≠ vorheriger), §4.5                                                      |
-| REQ-045 (Retry bis richtig)                          | §4.5 (`retry`-Übergänge)                                                               |
-| REQ-047 (Spielstart per Button)                      | §7 S2, §4.5 (`gameStarted`-Effekte), §9.4 (Button-Label)                               |
-| REQ-050/051 (Zähler)                                 | §5 (`advanceCounters`, Ereignis-Regeln), §4.5 (Effekte)                                |
-| REQ-052 (Zähler-Anzeige)                             | §9.1/§9.4 (feste Kopfzeile, unmittelbare Updates)                                      |
-| REQ-053 (Quote, Kann)                                | §5 (`accuracyPercentage`, Neutral-Element)                                             |
-| REQ-056 (Session-only)                               | §5, §7.1 (kein Storage im Code), §12.2 (6)                                             |
-| REQ-060 (Deutsch) / NFR-007 (Meldungen)              | §7.2 (`MessageKey`), §9.4, `ui/texts.ts`                                               |
-| REQ-061 (responsive, Scroll, Landscape)              | §9.1/§9.2 (overflow, Mindestbreite)                                                    |
-| REQ-062/063 (Beschriftung/Toggle)                    | §9.2, §7.3 (`labelsVisible`)                                                           |
-| NFR-001 (Browser-Matrix)                             | §12.2 (Chromium-E2E) + §12.3 (manuell übrige Ziele)                                    |
-| NFR-002 (≤ 200 ms)                                   | §6.2/§6.3 (Vor-Dekodierung, DD-2), §12.3                                               |
-| NFR-003 (Offline, Kann)                              | §4.3/DD-9 (Precache der Assets), architecture.md §8                                    |
-| NFR-004 (Touch-Ergonomie)                            | §9.2 (44 px, Scroll statt Verkleinern), §12.3                                          |
-| NFR-005 (autark zur Laufzeit)                        | §3 (kein Laufzeit-Netzwerk außer statische Assets aus dem Precache), §7 (kein Storage) |
-| NFR-006 (Tondaten erweiterbar)                       | §4.3 (Manifest-Regeneration), DD-9                                                     |
-| NFR-007 (verständliche deutsche Meldungen)           | §7.2, §9.4, §11                                                                        |
+| Anforderung                                                                                     | Design-Verortung                                                                                                                            |
+| ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| REQ-001 (Browser)                                                                               | §3 Struktur/Einstieg, §12 (E2E)                                                                                                             |
+| REQ-002 (PWA, Soll)                                                                             | §3.3 (PWA-Registrierung), DD-9; Details in architecture.md §8/D2                                                                            |
+| REQ-010 (Tastatur-Darstellung)                                                                  | §9.2 (Anordnung weiß/schwarz)                                                                                                               |
+| REQ-011 (Tastendruck spielt MP3)                                                                | §7 S1/S3, §6.2                                                                                                                              |
+| REQ-012 (Tastaturgröße folgt Umfang)                                                            | §9.2 (Breiten-/Wachstumsregel), §7 S4                                                                                                       |
+| REQ-013 (Maus/Touch, kein Doppel-Feuer)                                                         | §9.3 (Pointer Events, `touch-action`)                                                                                                       |
+| REQ-020 (MP3 je Ton; fehlende gemeldet)                                                         | §4.3 (Manifest), §6.1 (`failedNotes`, `onNoteError`), §11 (1–2)                                                                             |
+| REQ-021 (Zuordnung Datei ↔ Ton)                                                                 | §4.3 (einziger Konventions-Kenner: NoteCatalog + Build-Skript)                                                                              |
+| REQ-022 (Ablöse, keine Überlagerung)                                                            | §6.2 (Ablöse + Slots), §8, DD-1/DD-5                                                                                                        |
+| REQ-030 (Tonumfang einstellbar)                                                                 | §4.2, §7 S4 (Auswahl = Manifest-Töne, AA-1)                                                                                                 |
+| REQ-031 (Validierung)                                                                           | §4.2 (`validateRange`), §7 S4, §11 (3)                                                                                                      |
+| REQ-032 (sofortige Anpassung; Wechsel → neues Spiel)                                            | §7 S4 (2./3. Schritt), §8, DD-6                                                                                                             |
+| REQ-033 (Zufallsbereich des Spiels)                                                             | §4.4 (`notePool` = Bereich ∩ verfügbar, gleichverteilt)                                                                                     |
+| REQ-035 (Standard F3–F4)                                                                        | §4.2 (`DEFAULT_RANGE`), §7 S5                                                                                                               |
+| REQ-040 (Zufälliger Zielton, keine Hervorhebung)                                                | §4.5 (gameStarted), §9.2 (strukturell keine Hervorhebung)                                                                                   |
+| REQ-041 (Versuche)                                                                              | §4.5 (`attempt` je Zustand), §8 (auch während Wiedergabe, AA-2)                                                                             |
+| REQ-042 (Tastenton-Priorität beim Drücken, Zielton beim Loslassen — Nutzerentscheid 2026-10-31) | §4.4/§4.5 (`keyReleased`, einstellige Aufträge), §6.2 (Ablöse auch beim Loslassen; Slots brach), §7 S3, §9.3 (Release-Erkennung), §11 (6–7) |
+| REQ-043 (Bewertung, Erstversuch-Regel, rein visuell)                                            | §4.4 (Zustandstyp, A-10), §9.4 (Feedback), DD-4                                                                                             |
+| REQ-044 (neue Runde, anderer Zielton)                                                           | §4.4 (Ziehung ≠ vorheriger), §4.5                                                                                                           |
+| REQ-045 (Retry bis richtig)                                                                     | §4.5 (`retry`-Übergänge)                                                                                                                    |
+| REQ-047 (Spielstart per Button)                                                                 | §7 S2, §4.5 (`gameStarted`-Effekte), §9.4 (Button-Label)                                                                                    |
+| REQ-050/051 (Zähler)                                                                            | §5 (`advanceCounters`, Ereignis-Regeln), §4.5 (Effekte)                                                                                     |
+| REQ-052 (Zähler-Anzeige)                                                                        | §9.1/§9.4 (feste Kopfzeile, unmittelbare Updates)                                                                                           |
+| REQ-053 (Quote, Kann)                                                                           | §5 (`accuracyPercentage`, Neutral-Element)                                                                                                  |
+| REQ-056 (Session-only)                                                                          | §5, §7.1 (kein Storage im Code), §12.2 (6)                                                                                                  |
+| REQ-060 (Deutsch) / NFR-007 (Meldungen)                                                         | §7.2 (`MessageKey`), §9.4, `ui/texts.ts`                                                                                                    |
+| REQ-061 (responsive, Scroll, Landscape)                                                         | §9.1/§9.2 (overflow, Mindestbreite)                                                                                                         |
+| REQ-062/063 (Beschriftung/Toggle)                                                               | §9.2, §7.3 (`labelsVisible`)                                                                                                                |
+| NFR-001 (Browser-Matrix)                                                                        | §12.2 (Chromium-E2E) + §12.3 (manuell übrige Ziele)                                                                                         |
+| NFR-002 (≤ 200 ms)                                                                              | §6.2/§6.3 (Vor-Dekodierung, DD-2), §12.3                                                                                                    |
+| NFR-003 (Offline, Kann)                                                                         | §4.3/DD-9 (Precache der Assets), architecture.md §8                                                                                         |
+| NFR-004 (Touch-Ergonomie)                                                                       | §9.2 (44 px, Scroll statt Verkleinern), §12.3                                                                                               |
+| NFR-005 (autark zur Laufzeit)                                                                   | §3 (kein Laufzeit-Netzwerk außer statische Assets aus dem Precache), §7 (kein Storage)                                                      |
+| NFR-006 (Tondaten erweiterbar)                                                                  | §4.3 (Manifest-Regeneration), DD-9                                                                                                          |
+| NFR-007 (verständliche deutsche Meldungen)                                                      | §7.2, §9.4, §11                                                                                                                             |
 
 ---
 
 ## 14. Synchronisation der Doku-Trilogie und offene Punkte
 
-- **requirements.md v0.3 bleibt Quelle des erwarteten Verhaltens**; dieses
-  Design erzeugt keine neuen Anforderungen. Alle A-Annahmen (A-2, A-3, A-4,
-  A-10, A-11, A-12) und AA-1…AA-4 aus architecture.md §13.1 sind übernommen;
-  AA-2 ist in §8 präzisiert.
-- **architecture.md v0.4 bleibt unangetastet.** Die DD-3/DD-4/DD-6-Konkreti-
-  sierungen liegen im von architecture.md §15 vorgesehenen Spielraum von
-  design.md; eine optionale Anmerkung in architecture.md (S1-Verlauf über die
-  Maschine, Feedback als Zustand, OF-A-2/OF-A-4 „gelöst in design.md“)
-  kann bei der nächsten Architektur-Anpassung nachgezogen werden.
+- **requirements.md v0.4 bleibt Quelle des erwarteten Verhaltens**; dieses
+  Design erzeugt keine neuen Anforderungen. Die Annahmen A-2, A-3, A-10, A-11,
+  A-12 und AA-1…AA-4 aus architecture.md §13.1 sind übernommen; **A-4 (und
+  OF-5) sind durch den Nutzerentscheid 2026-10-31 überholt** (REQ-042:
+  Tastenton-Priorität beim Drücken, Zielton beim Loslassen — kein
+  Zielton-Vergleich mehr). AA-2 ist in §8 präzisiert (Ablöse in beide
+  Richtungen: Drücken und Loslassen).
+- **architecture.md v0.5** gleicht Fluss S3, die Übergangstabelle §6 und AA-2
+  an den Nutzerentscheid an; die Slot-Sequenz bleibt als Engine-Infrastruktur
+  dokumentiert (dort brachliegend im Normalfluss).
 - **Künftige Implementierung nutzt englische Identifikatoren** (Nutzeranforderung
   2026-10-31, DD-8 revidiert): Anforderungen/Architektur benennen Fachbegriffe
   deutsch („Zielton“, „Tonumfang“, „Zähler“) — die Zuordnung zu Code-Namen
@@ -1032,3 +1091,4 @@ Kurzfahrten (Chromium):
 | 0.1     | 2026-10-31 | Erstfassung (Entwurf — zur Freigabe vorgelegt) auf Basis `doc/requirements.md` v0.3 und `doc/architecture.md` v0.4: Modul-/Dateiaufteilung, Wertetypen (Note/PitchRange/Manifest), Spiel-Zustandsmaschine mit Übergangstabelle und Effekt-/Ereignis-Diskriminanten, Audio-Engine-Vertrag (Ablöse, Slot-Sequenz, Vor-Dekodierung, Unlock, Fehler), Konkurrenz-/Abbruch-/Stale-Regeln, Zählermodell, UI-Struktur, DESIGN-DECISIONS DD-1…DD-9 inkl. OF-A-2 (0,4 s) und OF-A-4 (24 Töne), Fehler-/Randfälle, Teststrategie mit Verifikationsplan, Traceability und Sync-Abschnitt.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
 | 0.2     | 2026-10-31 | **Nutzeranforderung: englische Code-Identifikatoren + Mermaid-Diagramme.** (1) Alle Code-Identifikatoren (Module, Dateinamen, Typen, Funktionen, Konstanten, DOM-IDs/Klassen) auf Englisch umgestellt — z. B. `reduziereSpielzustand` → `reduceGameState`, `spieleToene` → `playNotes`, `bereichVorbereiten` → `prepareRange`, `spielbareToene` → `playableNotes`, `SEQUENZ_ABSTAND_S` → `SEQUENCE_GAP_SECONDS`, `LAZY_SCHWELLWERF` → `LAZY_DECODE_THRESHOLD`, `TonKatalog` → `NoteCatalog`, `Spielzustand` → `GameState` (`idle`/`firstAttempt`/`retry`), `MeldungsSchluessel` → `MessageKey`, `fuehreZaehlerFort` → `advanceCounters`, `trefferquote` → `accuracyPercentage`, `entsperren` → `unlock`; Datei-/Ordnerstruktur englisch (`core/`, `domain/`, `infrastructure/`, `ui/texts.ts`, `keyboard-view.ts`, `scripts/generate-note-manifest.mjs`, `tests/core/`). (2) DD-8 revidiert: englische Identifikatoren; Deutsch nur noch als UI-Strings (`ui/texts.ts`, i18n-artig), als Domänen-Datenwerte (deutsche Notennamen, REQ-021-Dateinamen) und in der Prosa. (3) Alle Diagramme als GitHub-kompatible Mermaid-Blöcke: Abhängigkeitsdiagramm (flowchart, §3.2), Spiel-Zustandsmaschine (stateDiagram-v2, §4.5), Kern-Ereignisfluss (flowchart, §7.3), Vergleichs-Sequenz mit Ablöse-Abbruch (sequenceDiagram, §6.2), Tonumfang-Wechsel-Datenfluss (sequenceDiagram, §7.3 S4); ASCII-Diagramm §3.2 ersetzt. Keine fachlichen Verhaltensänderungen gegenüber v0.1; requirements.md v0.3 und architecture.md v0.4 unangetastet. |
 | 0.3     | 2026-10-31 | **Nutzeranforderung: Klassen implementieren Interfaces.** Alle vier Verträge aus `core/types.ts` werden durch Klassen implementiert (reine Struktur-Umstellung der zuvor funktionalen Factories, kein Verhaltensunterschied): `WebAudioEngine implements AudioEngine` (infrastructure/audio-engine.ts), `NoteCatalog implements NoteCatalog` (infrastructure/note-catalog.ts), `AppView implements AppView` (ui/app-view.ts) inkl. Teil-View-Klassen `KeyboardView`/`ControlsView`/`StatusView` mit schmalen gleichdateiigen Interfaces, `AppCore implements AppCore` (core/app-core.ts) mit Konstruktor-Injektion (`AppCoreDependencies`) und privatem State. Test-Fakes (`FakeAudioEngine`, `FakeAppView`) deklarieren `implements` explizit. Die Domäne (§4: `reduceGameState`, `validateRange`, `enumerateRange`, `advanceCounters`, Note-Helfer) bleibt bewusst rein funktional — Wertetypen/Reducer sind keine Instanz-Kandidaten (DD-Testbarkeit). §3.1/§3.3/§7.2 aktualisiert. Verifikation unverändert grün (tsc strict, 56/56 Vitest, 11/11 e2e, PWA-Build).                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| 0.4     | 2026-10-31 | **Nutzerentscheid 2026-10-31 — Tastenton-Priorität (REQ-042 überarbeitet, A-4/OF-5 überholt):** (1) Neues Maschinen-Ereignis `keyReleased` (§4.4): bei offener Runde `playNotes([targetNote])` (Zustand/Zähler unverändert), im `idle` keine Effekte; Übergangstabelle §4.5 und Diagramm ergänzt. (2) Alle Versuchs-Aufträge einstellig: `playNotes([attempt])` beim Drücken (auch beim korrekten Versuch — die Drei-Ton-Folge `[target, attempt, next]` entfällt), Zielton-Wiederholung beim Loslassen (§4.4/§4.5, §7 S3). (3) §6.2: Ablöse gilt auch für die Zielton-Wiederholung; Drücken/Loslassen-Sequenzdiagramm ersetzt den Korrekt-Versuch-Fall; Slot-Sequenz bleibt als Engine-Infrastruktur, liegt im Normalfluss brach (DD-5). (4) §7.2 Vertrag `AppCore.onKeyRelease`; §7.3/§3.2/§8 ergänzt (Release-Zeilen, Ablöse in beide Richtungen). (5) §9.3: Release-Erkennung über Window-`pointerup`/`pointercancel` + Set gehaltener Pointer-Ids, Wiederholung erst beim letzten Kontakt; `setPointerCapture`-Alternative verworfen. (6) §11: Zeilen 4/5 aktualisiert, neue Randfälle 6 (schnelles Loslassen vs. Dekodier-Puffer — akzeptiert) und 7 (Loslassen nicht verfügbarer Taste). (7) §13 Traceability REQ-042 aktualisiert; §14 Sync auf requirements v0.4/architecture v0.5 angehoben. Verifikation: tsc strict grün, 64/64 Vitest (8 neue `keyReleased`-/Release-Tests), e2e grün.                                                                                                                                    |

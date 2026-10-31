@@ -73,7 +73,7 @@ describe('attempt in idle (free play, DD-3)', () => {
 });
 
 describe('attempt in firstAttempt', () => {
-  it('on a hit: starts the next round with roundCorrect before roundStarted and one comparison order', () => {
+  it('on a hit: starts the next round with roundCorrect before roundStarted and a single-note order', () => {
     const started = startGame();
     const firstTarget = started.state.phase === 'firstAttempt' ? started.state.targetNote : null;
     const transition = reduceGameState(
@@ -84,10 +84,12 @@ describe('attempt in firstAttempt', () => {
     expect(transition.state.phase).toBe('firstAttempt');
     expect(transition.state.phase === 'firstAttempt' && transition.state.feedback).toBe('correct');
     expect(transition.state.phase === 'firstAttempt' && transition.state.targetNote).not.toBeNull();
+    // The pressed (correct) tone alone sounds; the NEW target replays on release
+    // (REQ-042, Nutzerentscheid 2026-10-31 — no [target, attempt, next] order).
     expect(transition.effects).toEqual([
       { kind: 'counters', event: 'roundCorrect' },
       { kind: 'counters', event: 'roundStarted' },
-      { kind: 'playNotes', notes: [firstTarget, firstTarget, POOL[1]] },
+      { kind: 'playNotes', notes: [firstTarget] },
     ]);
   });
 
@@ -106,7 +108,8 @@ describe('attempt in firstAttempt', () => {
       targetNote: target,
       feedback: 'missed',
     });
-    expect(transition.effects).toEqual([{ kind: 'playNotes', notes: [target, wrong] }]);
+    // The pressed tone alone sounds — the target replays on release (REQ-042).
+    expect(transition.effects).toEqual([{ kind: 'playNotes', notes: [wrong] }]);
   });
 });
 
@@ -124,7 +127,7 @@ describe('attempt in retry (A-10, REQ-043 AC2)', () => {
     expect(transition.state.phase === 'firstAttempt' && transition.state.feedback).toBe('correct');
     expect(transition.effects).toEqual([
       { kind: 'counters', event: 'roundStarted' },
-      { kind: 'playNotes', notes: [POOL[0], POOL[0], POOL[1]] },
+      { kind: 'playNotes', notes: [POOL[0]] },
     ]);
     const emitsRoundCorrect = transition.effects.some(
       (effect) => effect.kind === 'counters' && effect.event === 'roundCorrect',
@@ -136,9 +139,52 @@ describe('attempt in retry (A-10, REQ-043 AC2)', () => {
     const wrong: Note = { name: 'D', octave: 4 };
     const transition = reduceGameState(retryState, { kind: 'attempt', note: wrong }, alwaysFirst);
     expect(transition.state).toBe(retryState);
-    expect(transition.effects).toEqual([
-      { kind: 'playNotes', notes: [retryState.targetNote, wrong] },
-    ]);
+    // The pressed tone alone sounds — the target replays on release (REQ-042).
+    expect(transition.effects).toEqual([{ kind: 'playNotes', notes: [wrong] }]);
+  });
+});
+
+describe('keyReleased (Nutzerentscheid 2026-10-31, REQ-042)', () => {
+  it('in idle: no effects — a free-play release plays nothing (REQ-011/REQ-022)', () => {
+    const state: GameState = { phase: 'idle' };
+    const transition = reduceGameState(state, { kind: 'keyReleased' }, alwaysFirst);
+    expect(transition.state).toBe(state);
+    expect(transition.effects).toEqual([]);
+  });
+
+  it('in firstAttempt: replays the target once, state unchanged', () => {
+    const started = startGame();
+    const target = started.state.phase === 'firstAttempt' ? started.state.targetNote : null;
+    const transition = reduceGameState(started.state, { kind: 'keyReleased' }, alwaysFirst);
+    expect(transition.state).toBe(started.state);
+    expect(transition.effects).toEqual([{ kind: 'playNotes', notes: [target] }]);
+  });
+
+  it('in retry: replays the target once, state unchanged', () => {
+    const retryState: GameState = {
+      phase: 'retry',
+      notePool: POOL,
+      targetNote: POOL[4],
+      feedback: 'missed',
+    };
+    const transition = reduceGameState(retryState, { kind: 'keyReleased' }, alwaysFirst);
+    expect(transition.state).toBe(retryState);
+    expect(transition.effects).toEqual([{ kind: 'playNotes', notes: [POOL[4]] }]);
+  });
+
+  it('after a correct press: the release replays the NEW target (REQ-044 AC2)', () => {
+    const started = startGame();
+    const firstTarget = started.state.phase === 'firstAttempt' ? started.state.targetNote : null;
+    const correct = reduceGameState(
+      started.state,
+      { kind: 'attempt', note: firstTarget! },
+      alwaysFirst,
+    );
+    const release = reduceGameState(correct.state, { kind: 'keyReleased' }, alwaysFirst);
+    expect(release.state).toBe(correct.state);
+    // alwaysFirst draws the first candidate ≠ previous target → POOL[1] (Fis3).
+    expect(release.effects).toEqual([{ kind: 'playNotes', notes: [POOL[1]] }]);
+    expect(formatNote(POOL[1])).toBe('Fis3');
   });
 });
 

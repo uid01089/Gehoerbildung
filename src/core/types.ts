@@ -84,6 +84,12 @@ export interface AppCore {
   onGameStart(): void;
   /** Flows S1/S3: every key press, in free play and during a round (DD-3). */
   onKeyPress(note: Note): void;
+  /**
+   * Release of the last held key contact (REQ-042, Nutzerentscheid
+   * 2026-10-31): replays the target note during an open round; does nothing
+   * in free play (no reference tone exists).
+   */
+  onKeyRelease(): void;
   /** Flow S4: range selection with validation and game restart (REQ-031/032). */
   onRangeSelected(range: PitchRange): void;
   /** Label visibility toggle; display-only, not persisted (REQ-063). */

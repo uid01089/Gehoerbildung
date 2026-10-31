@@ -27,7 +27,7 @@ export interface KeyboardViewContract {
 export interface KeyboardViewDependencies {
   readonly keyboardElement: HTMLOListElement;
   /** Late-bound handler; read at event time by the composition root (§3.3). */
-  readonly handlers: { onKeyPress: (note: Note) => void };
+  readonly handlers: { onKeyPress: (note: Note) => void; onKeyRelease: () => void };
 }
 
 /**
@@ -36,19 +36,29 @@ export interface KeyboardViewDependencies {
  * absolutely positioned between their neighbouring white keys. Rebuilds only
  * when the structural signature (range, labels, availability) changes so an
  * in-progress pointer gesture is never destroyed.
+ *
+ * Input semantics (REQ-013 AC2, REQ-042 Nutzerentscheid 2026-10-31): every
+ * key contact fires exactly one press on pointerdown; the held pointer ids
+ * are tracked so the release of the LAST contact fires `onKeyRelease`
+ * (target replay during an open round). Release detection uses window-level
+ * `pointerup`/`pointercancel` listeners — robust when the pointer leaves the
+ * key mid-gesture and without touching `touch-action: pan-x` panning.
  */
 export class KeyboardView implements KeyboardViewContract {
   private readonly keyboardElement: HTMLOListElement;
-  private readonly handlers: { onKeyPress: (note: Note) => void };
+  private readonly handlers: { onKeyPress: (note: Note) => void; onKeyRelease: () => void };
   private readonly noteByKey = new Map<string, Note>();
+  private readonly heldPointerIds = new Set<number>();
   private signature = '';
 
-  /** @param dependencies keyboard list element and the late-bound press handler */
+  /** @param dependencies keyboard list element and the late-bound handlers */
   constructor(dependencies: KeyboardViewDependencies) {
     this.keyboardElement = dependencies.keyboardElement;
     this.handlers = dependencies.handlers;
     this.keyboardElement.setAttribute('aria-label', keyboardAriaLabel);
     this.keyboardElement.addEventListener('pointerdown', (event) => this.handlePointerDown(event));
+    window.addEventListener('pointerup', (event) => this.handlePointerRelease(event));
+    window.addEventListener('pointercancel', (event) => this.handlePointerRelease(event));
   }
 
   render(session: SessionState): void {
@@ -80,7 +90,26 @@ export class KeyboardView implements KeyboardViewContract {
     // Suppresses focus and compatibility mouse events; panning stays controlled
     // by `touch-action: pan-x` (no double-fire, no auto-repeat).
     event.preventDefault();
+    // Track the contact so its release can fire the target replay (REQ-042);
+    // unavailable keys are tracked too — the core decides by round state.
+    this.heldPointerIds.add(event.pointerId);
     this.handlers.onKeyPress(note);
+  }
+
+  /**
+   * Release of a tracked pointer contact (`pointerup`/`pointercancel` on
+   * window — bubbles from any element, so the pointer may have moved off the
+   * key). Untracked pointers (e.g. clicks on the controls) are ignored; only
+   * when the LAST held contact ends does the target-replay release fire
+   * (REQ-042, multi-touch chords stay one attempt per contact).
+   */
+  private handlePointerRelease(event: PointerEvent): void {
+    if (!this.heldPointerIds.delete(event.pointerId)) {
+      return;
+    }
+    if (this.heldPointerIds.size === 0) {
+      this.handlers.onKeyRelease();
+    }
   }
 
   private computeSignature(session: SessionState): string {

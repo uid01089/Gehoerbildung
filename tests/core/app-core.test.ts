@@ -113,12 +113,16 @@ describe('S1/S3 — key presses (DD-3, AA-2)', () => {
     expect(h.engine.playedOrders).toHaveLength(0);
   });
 
-  it('starts the next round with one [target, attempt, next] order on a first-attempt hit', async () => {
+  it('starts the next round with a single [attempt] order on a first-attempt hit', async () => {
     const h = createHarness();
     await startReadySession(h);
     h.core.onGameStart();
     h.core.onKeyPress(f3);
-    expect(h.engine.playedOrders[1]).toEqual([f3, f3, fis3]);
+    // Press: the pressed tone alone sounds (REQ-042, Nutzerentscheid 2026-10-31).
+    expect(h.engine.playedOrders[1]).toEqual([f3]);
+    // Release: the NEW target of the follow-up round replays (REQ-042 AC2).
+    h.core.onKeyRelease();
+    expect(h.engine.playedOrders[2]).toEqual([fis3]);
     const header = h.view.lastHeader();
     expect(header.counters).toEqual({ total: 2, correct: 1 });
     expect(header.game.phase === 'firstAttempt' && formatNote(header.game.targetNote)).toBe('Fis3');
@@ -129,7 +133,7 @@ describe('S1/S3 — key presses (DD-3, AA-2)', () => {
     await startReadySession(h);
     h.core.onGameStart();
     h.core.onKeyPress(fis3);
-    expect(h.engine.playedOrders[1]).toEqual([f3, fis3]);
+    expect(h.engine.playedOrders[1]).toEqual([fis3]);
     const header = h.view.lastHeader();
     expect(header.counters).toEqual({ total: 1, correct: 0 });
     expect(header.game.phase).toBe('retry');
@@ -139,22 +143,65 @@ describe('S1/S3 — key presses (DD-3, AA-2)', () => {
     const h = createHarness();
     await startReadySession(h);
     h.core.onGameStart();
-    h.core.onKeyPress(fis3); // wrong
-    h.core.onKeyPress(g3); // wrong
+    h.core.onKeyPress(fis3); // wrong — pressed tone alone
+    h.core.onKeyPress(g3); // wrong — pressed tone alone
     h.core.onKeyPress(f3); // correct retry — must NOT count as richtig erkannt
-    expect(h.engine.playedOrders).toEqual([[f3], [f3, fis3], [f3, g3], [f3, f3, fis3]]);
+    expect(h.engine.playedOrders).toEqual([[f3], [fis3], [g3], [f3]]);
     expect(h.view.lastHeader().counters).toEqual({ total: 2, correct: 0 });
     expect(h.view.lastHeader().game.phase).toBe('firstAttempt');
   });
 
-  it('treats a press during a running comparison sequence as a new attempt (AA-2)', async () => {
+  it('treats a press during a running playback as a new attempt (AA-2)', async () => {
     const h = createHarness();
     await startReadySession(h);
     h.core.onGameStart();
     h.core.onKeyPress(fis3);
-    h.core.onKeyPress(g3); // interrupts the running sequence at core level
-    expect(h.engine.playedOrders).toEqual([[f3], [f3, fis3], [f3, g3]]);
+    h.core.onKeyPress(g3); // interrupts the running playback at core level
+    expect(h.engine.playedOrders).toEqual([[f3], [fis3], [g3]]);
     expect(h.view.lastHeader().counters).toEqual({ total: 1, correct: 0 });
+  });
+});
+
+describe('key release (REQ-042, Nutzerentscheid 2026-10-31)', () => {
+  it('replays the target while a round is open without changing state or counters', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onGameStart();
+    h.core.onKeyRelease();
+    expect(h.engine.playedOrders).toEqual([[f3], [f3]]);
+    const header = h.view.lastHeader();
+    expect(header.game.phase).toBe('firstAttempt');
+    expect(header.counters).toEqual({ total: 1, correct: 0 });
+  });
+
+  it('does nothing in free play — no reference tone exists', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onKeyPress(g3);
+    h.core.onKeyRelease();
+    expect(h.engine.playedOrders).toEqual([[g3]]);
+    expect(h.view.lastHeader().game.phase).toBe('idle');
+    expect(h.view.lastHeader().counters).toEqual({ total: 0, correct: 0 });
+  });
+
+  it('a wrong press then its release records [[attempt], [target]]', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onGameStart();
+    h.core.onKeyPress(fis3); // wrong: pressed tone alone
+    h.core.onKeyRelease(); // target replays
+    expect(h.engine.playedOrders).toEqual([[f3], [fis3], [f3]]);
+    expect(h.view.lastHeader().game.phase).toBe('retry');
+  });
+
+  it('an unavailable-key press registers nothing, but its release still replays the target', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onGameStart();
+    h.core.onKeyPress(n('C', 5)); // in catalog, outside the F3–F4 range → message only
+    expect(h.view.lastMessage().key).toBe('noteUnavailable');
+    h.core.onKeyRelease(); // the core decides by round state, not by which key
+    expect(h.engine.playedOrders).toEqual([[f3], [f3]]);
   });
 });
 

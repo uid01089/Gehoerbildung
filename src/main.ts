@@ -34,6 +34,7 @@ const random: Random = testMode ? testMode.random : Math.random;
  */
 const handlers: AppViewHandlers = {
   onKeyPress: (_note: Note) => {},
+  onKeyRelease: () => {},
   onGameStart: () => {},
   onRangeSelected: (_range: PitchRange) => {},
   onLabelsToggled: () => {},
@@ -42,6 +43,7 @@ const handlers: AppViewHandlers = {
 const view = new AppView(handlers, catalog.availableNotes());
 const core: AppCoreContract = new AppCore({ catalog, engine, view, random });
 handlers.onKeyPress = (note) => core.onKeyPress(note);
+handlers.onKeyRelease = () => core.onKeyRelease();
 handlers.onGameStart = () => core.onGameStart();
 handlers.onRangeSelected = (range) => core.onRangeSelected(range);
 handlers.onLabelsToggled = () => core.onLabelsToggled();

@@ -97,6 +97,20 @@ export class AppCore implements AppCoreContract {
     this.dispatch({ kind: 'attempt', note });
   }
 
+  /**
+   * Release of the last held key contact (REQ-042, Nutzerentscheid
+   * 2026-10-31): during an open round the target note is replayed (the
+   * Ablöse cuts a still-sounding pressed tone); in free play no reference
+   * tone exists, so the release plays nothing. No unlock needed — the
+   * release belongs to the same gesture as the press that already unlocked.
+   */
+  onKeyRelease(): void {
+    if (this.session.game.phase === 'idle') {
+      return; // free play: release is silent (REQ-011/REQ-022 unchanged)
+    }
+    this.dispatch({ kind: 'keyReleased' });
+  }
+
   /** Flow S4: range selection with validation and game restart (REQ-031/032). */
   onRangeSelected(range: PitchRange): void {
     this.engine.unlock();

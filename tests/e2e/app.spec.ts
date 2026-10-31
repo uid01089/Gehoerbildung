@@ -97,10 +97,15 @@ test.describe('game flow (REQ-040..047, A-10)', () => {
     // The retry hit must NOT count as "richtig erkannt" (A-10, REQ-043 AC2).
     await expect(page.locator('#correct-counter')).toHaveText('0');
     await expect(page.locator('#total-counter')).toHaveText('2');
-    // Next target arrives as ONE comparison order [target, attempt, next].
+    // During an open round every key click records TWO orders (REQ-042,
+    // Nutzerentscheid 2026-10-31): the pressed tone on pointerdown (Tastenton-
+    // Priorität), the target replay on pointerup.
     const orders = await playedOrders(page);
-    expect(orders[1]).toEqual([target, wrong, orders[1][2]]);
-    expect(orders[1][2]).not.toBe(target);
+    expect(orders.length).toBe(5);
+    expect(orders.slice(0, 4)).toEqual([[target], [wrong], [target], [target]]);
+    // The final release replays the NEW target of the follow-up round (≠ old).
+    expect(orders[4]).toHaveLength(1);
+    expect(orders[4][0]).not.toBe(target);
   });
 
   test('correct FIRST attempt counts as richtig erkannt (1/2)', async ({ page }) => {
@@ -188,6 +193,8 @@ test.describe('session model (REQ-035, REQ-056)', () => {
 test.describe('free play (REQ-011, REQ-022, REQ-047 AC1)', () => {
   test('plays tones before a game starts without touching the counters', async ({ page }) => {
     await page.goto(APP_URL);
+    // page.click = press + release; in free play the release adds no order
+    // (no reference tone exists — REQ-042 AC4): one order per click.
     await page.click('[data-note="F3"]');
     await page.click('[data-note="A3"]');
     expect(await playedOrders(page)).toEqual([['F3'], ['A3']]);
@@ -198,23 +205,36 @@ test.describe('free play (REQ-011, REQ-022, REQ-047 AC1)', () => {
   });
 });
 
-test.describe('pointer behaviour (REQ-013 AC2)', () => {
+test.describe('pointer behaviour (REQ-013 AC2, REQ-042)', () => {
   test.use({ hasTouch: true });
 
-  test('a touch press fires exactly one playback order — no auto-repeat', async ({ page }) => {
+  test('a touch press fires exactly one playback order; the release replays the target once', async ({
+    page,
+  }) => {
     await page.goto(APP_URL);
     const ordersBefore = (await playedOrders(page)).length;
     const key = page.locator('#keyboard [data-note]').first();
-    await key.dispatchEvent('pointerdown', {
-      pointerId: 1,
-      pointerType: 'touch',
-      button: 0,
-      isPrimary: true,
-    });
+    // Synthetic touch pointer id ≠ Chromium's real mouse pointer id, so the
+    // later page.click on the start button cannot collide with this contact.
+    const touchInit = { pointerId: 42, pointerType: 'touch', button: 0, isPrimary: true };
+    await key.dispatchEvent('pointerdown', touchInit);
     expect((await playedOrders(page)).length - ordersBefore).toBe(1);
     // The finger stays on the key: no repetition may fire.
     await page.waitForTimeout(500);
     expect((await playedOrders(page)).length - ordersBefore).toBe(1);
+    // Game start opens a round: one more order (the first target).
+    await page.click('#game-start');
+    const target = await lastTarget(page);
+    expect((await playedOrders(page)).length - ordersBefore).toBe(2);
+    // Releasing the (last) held contact replays the target exactly once
+    // (REQ-042, Nutzerentscheid 2026-10-31).
+    await key.dispatchEvent('pointerup', touchInit);
+    const orders = await playedOrders(page);
+    expect(orders.length - ordersBefore).toBe(3);
+    expect(orders[orders.length - 1]).toEqual([target]);
+    // A second pointerup for the now-untracked pointer fires nothing.
+    await key.dispatchEvent('pointerup', touchInit);
+    expect((await playedOrders(page)).length - ordersBefore).toBe(3);
   });
 });
 

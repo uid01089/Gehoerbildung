@@ -29,18 +29,24 @@ export type Random = () => number;
 
 /**
  * Game events (design.md §4.4): explicit start (button or range change, DD-6),
- * every key press as an attempt (DD-3 — also free play), and a core-decided
- * end (range change interim, broken target).
+ * every key press as an attempt (DD-3 — also free play), the release of the
+ * last held key contact (REQ-042: the target tone replays on release —
+ * Nutzerentscheid 2026-10-31), and a core-decided end (range change interim,
+ * broken target).
  */
 export type GameEvent =
   | { kind: 'gameStarted'; notePool: readonly Note[] }
   | { kind: 'attempt'; note: Note }
+  | { kind: 'keyReleased' }
   | { kind: 'gameEnded' };
 
 /**
  * Effects executed by the app core (E7); the machine itself stays pure. At
- * most one playback order is emitted per transition (DD-5) and its note order
- * is significant (REQ-042, A-4).
+ * most one playback order is emitted per transition (DD-5). Since the
+ * Nutzerentscheid 2026-10-31 every normal-flow order is SINGLE-note (REQ-042):
+ * the pressed tone on press, the target tone on release — the engine's
+ * slot-sequence machinery stays as infrastructure but is dormant in the
+ * normal flow (DD-5).
  */
 export type GameEffect =
   { kind: 'playNotes'; notes: readonly Note[] } | { kind: 'counters'; event: CounterEvent };
@@ -84,6 +90,14 @@ export function reduceGameState(
       return { state: { phase: 'idle' }, effects: [] };
     case 'attempt':
       return reduceAttempt(state, event.note, random);
+    case 'keyReleased':
+      // Release of the last held key contact (Nutzerentscheid 2026-10-31,
+      // REQ-042): during an open round the target tone sounds again; in free
+      // play no reference tone exists, so the release plays nothing
+      // (REQ-011/REQ-022 stay as they are). The state never changes.
+      return state.phase === 'idle'
+        ? { state, effects: [] }
+        : { state, effects: [{ kind: 'playNotes', notes: [state.targetNote] }] };
     default: {
       const neverEvent: never = event;
       throw new Error(`Unhandled game event kind: ${JSON.stringify(neverEvent)}`);
@@ -100,6 +114,8 @@ function reduceAttempt(state: GameState, note: Note, random: Random): GameTransi
       if (notesEqual(note, state.targetNote)) {
         return restartRound(state, note, random, true);
       }
+      // Pressed tone has priority: it alone sounds immediately (REQ-042,
+      // Nutzerentscheid 2026-10-31 — no target-first comparison order).
       return {
         state: {
           phase: 'retry',
@@ -107,14 +123,15 @@ function reduceAttempt(state: GameState, note: Note, random: Random): GameTransi
           targetNote: state.targetNote,
           feedback: 'missed',
         },
-        effects: [{ kind: 'playNotes', notes: [state.targetNote, note] }],
+        effects: [{ kind: 'playNotes', notes: [note] }],
       };
     case 'retry':
       if (notesEqual(note, state.targetNote)) {
         return restartRound(state, note, random, false);
       }
       // Same round stays open; feedback stays 'missed' (REQ-045, REQ-050 AC1).
-      return { state, effects: [{ kind: 'playNotes', notes: [state.targetNote, note] }] };
+      // The pressed tone alone sounds (REQ-042); the target replays on release.
+      return { state, effects: [{ kind: 'playNotes', notes: [note] }] };
     default: {
       const neverState: never = state;
       throw new Error(`Unhandled game state phase: ${JSON.stringify(neverState)}`);
@@ -124,8 +141,11 @@ function reduceAttempt(state: GameState, note: Note, random: Random): GameTransi
 
 /**
  * Ends the current round and starts the next one: new target ≠ previous
- * target (REQ-044 AC2), comparison sequence [target, attempt, next] as ONE
- * order (DD-5), `roundCorrect` only when the first attempt was correct (A-10).
+ * target (REQ-044 AC2), `roundCorrect` only when the first attempt was
+ * correct (A-10). Playback is one single-note order playing the pressed
+ * (correct) tone immediately (REQ-042, Nutzerentscheid 2026-10-31 — formerly
+ * the three-tone sequence [target, attempt, next] as one order, DD-5). The
+ * target replay happens on key release, which then replays the NEW target.
  */
 function restartRound(
   state: ActiveRoundState,
@@ -139,10 +159,7 @@ function restartRound(
     effects.push({ kind: 'counters', event: 'roundCorrect' });
   }
   effects.push({ kind: 'counters', event: 'roundStarted' });
-  effects.push({
-    kind: 'playNotes',
-    notes: [state.targetNote, attemptedNote, nextTargetNote],
-  });
+  effects.push({ kind: 'playNotes', notes: [attemptedNote] });
   return {
     state: {
       phase: 'firstAttempt',

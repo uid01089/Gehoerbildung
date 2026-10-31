@@ -14,6 +14,7 @@ import { appTitle } from './texts';
  */
 export interface AppViewHandlers {
   onKeyPress(note: Note): void;
+  onKeyRelease(): void;
   onGameStart(): void;
   onRangeSelected(range: PitchRange): void;
   onLabelsToggled(): void;
