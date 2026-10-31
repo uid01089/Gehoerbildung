@@ -85,11 +85,19 @@ export interface AppCore {
   /** Flows S1/S3: every key press, in free play and during a round (DD-3). */
   onKeyPress(note: Note): void;
   /**
-   * Release of the last held key contact (REQ-042, Nutzerentscheid
-   * 2026-10-31): replays the target note during an open round; does nothing
-   * in free play (no reference tone exists).
+   * Release of the last held key contact (REQ-042/REQ-065, Nutzerentscheid
+   * 2026-10-31): replays the target note during an open round; stops the
+   * sounding pressed tone in free play (stopPlayback effect, D10).
    */
   onKeyRelease(): void;
+  /**
+   * Abort button (REQ-064, flows S6): ends the running game and returns to
+   * free play — counters stay, no automatic new round, no confirmation
+   * dialog (D3); discards a pending start (startPending, D4/D6) and stops
+   * the running playback directly (D5, DD-10). No-op when no round is open
+   * and nothing is pending.
+   */
+  onGameAbort(): void;
   /** Flow S4: range selection with validation and game restart (REQ-031/032). */
   onRangeSelected(range: PitchRange): void;
   /** Label visibility toggle; display-only, not persisted (REQ-063). */

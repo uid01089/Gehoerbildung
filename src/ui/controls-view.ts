@@ -2,6 +2,7 @@ import type { SessionState } from '../core/types';
 import { formatNote, type Note } from '../domain/music/note';
 import type { PitchRange } from '../domain/music/pitch-range';
 import {
+  abortGameLabel,
   labelsToggleLabel,
   lowerBoundAriaLabel,
   newGameLabel,
@@ -11,7 +12,7 @@ import {
   upperBoundAriaLabel,
 } from './texts';
 
-/** Render contract of the controls partial view (range, start, labels toggle). */
+/** Render contract of the controls partial view (range, start/abort, labels toggle). */
 export interface ControlsViewContract {
   render(session: SessionState): void;
 }
@@ -22,6 +23,7 @@ export interface ControlsViewDependencies {
   readonly separatorElement: HTMLElement;
   readonly upperSelectElement: HTMLSelectElement;
   readonly startButtonElement: HTMLButtonElement;
+  readonly abortButtonElement: HTMLButtonElement;
   readonly labelsToggleElement: HTMLInputElement;
   readonly labelsToggleTextElement: HTMLElement;
   /** Selection options come from the note catalog (AA-1, REQ-030 AC3). */
@@ -29,6 +31,7 @@ export interface ControlsViewDependencies {
   /** Late-bound handlers; read at event time by the composition root (§3.3). */
   readonly handlers: {
     onGameStart(): void;
+    onGameAbort(): void;
     onRangeSelected(range: PitchRange): void;
     onLabelsToggled(): void;
   };
@@ -36,14 +39,17 @@ export interface ControlsViewDependencies {
 
 /**
  * Renders the control area (design.md §9.1): the two range selects (one option
- * per manifest tone), the start button (label derived from the game state) and
- * the label-visibility toggle. After an invalid selection `render` re-syncs
- * both selects back to the still-active range (REQ-031 AC3).
+ * per manifest tone), the start button (label derived from the game state),
+ * the abort button (enabled iff a round is open or a start is pending,
+ * REQ-064 AC2/D2/D4/D6) and the label-visibility toggle. After an invalid
+ * selection `render` re-syncs both selects back to the still-active range
+ * (REQ-031 AC3).
  */
 export class ControlsView implements ControlsViewContract {
   private readonly lowerSelectElement: HTMLSelectElement;
   private readonly upperSelectElement: HTMLSelectElement;
   private readonly startButtonElement: HTMLButtonElement;
+  private readonly abortButtonElement: HTMLButtonElement;
   private readonly labelsToggleElement: HTMLInputElement;
   private readonly handlers: ControlsViewDependencies['handlers'];
   private readonly noteByValue = new Map<string, Note>();
@@ -53,11 +59,13 @@ export class ControlsView implements ControlsViewContract {
     this.lowerSelectElement = dependencies.lowerSelectElement;
     this.upperSelectElement = dependencies.upperSelectElement;
     this.startButtonElement = dependencies.startButtonElement;
+    this.abortButtonElement = dependencies.abortButtonElement;
     this.labelsToggleElement = dependencies.labelsToggleElement;
     this.handlers = dependencies.handlers;
     dependencies.rangeLabelElement.textContent = rangeControlLabel;
     dependencies.separatorElement.textContent = rangeSeparator;
     dependencies.labelsToggleTextElement.textContent = labelsToggleLabel;
+    this.abortButtonElement.textContent = abortGameLabel;
     this.lowerSelectElement.setAttribute('aria-label', lowerBoundAriaLabel);
     this.upperSelectElement.setAttribute('aria-label', upperBoundAriaLabel);
     for (const note of dependencies.availableNotes) {
@@ -73,6 +81,9 @@ export class ControlsView implements ControlsViewContract {
     this.upperSelectElement.addEventListener('change', () => this.emitRangeSelection());
     this.startButtonElement.addEventListener('click', () => {
       this.handlers.onGameStart();
+    });
+    this.abortButtonElement.addEventListener('click', () => {
+      this.handlers.onGameAbort();
     });
     this.labelsToggleElement.addEventListener('change', () => {
       this.handlers.onLabelsToggled();
@@ -90,6 +101,9 @@ export class ControlsView implements ControlsViewContract {
     }
     this.startButtonElement.textContent =
       session.game.phase === 'idle' ? startGameLabel : newGameLabel;
+    // Enabled iff a round is open OR a start is pending (REQ-064 AC2, D2/D4/D6);
+    // disabled in free play — re-synced on every renderHeader (DD-4).
+    this.abortButtonElement.disabled = session.game.phase === 'idle' && !session.startPending;
     this.labelsToggleElement.checked = session.labelsVisible;
   }
 

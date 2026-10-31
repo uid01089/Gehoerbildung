@@ -4,12 +4,13 @@ import { expect, test, type Page } from '@playwright/test';
  * E2E short runs per design.md §12.2, executed against the DEV server with
  * the test-mode hook (`?test=1`): a silent fake audio engine records every
  * playback order on `window.__earTrainingTestAdapter.playedOrders` (canonical
- * note strings, e.g. "Fis3") so flows are asserted audio-free and the target
- * note is known deterministically.
+ * note strings, e.g. "Fis3") plus the stopPlayback counter (`stopCount`) so
+ * flows are asserted audio-free and the target note is known deterministically.
  */
 
 interface EarTrainingTestAdapter {
   playedOrders: string[][];
+  stopCount: number;
 }
 
 const APP_URL = '/?test=1';
@@ -20,12 +21,16 @@ async function readAdapter(page: Page): Promise<EarTrainingTestAdapter> {
   return page.evaluate(
     () =>
       (window as unknown as { __earTrainingTestAdapter?: EarTrainingTestAdapter })
-        .__earTrainingTestAdapter ?? { playedOrders: [] },
+        .__earTrainingTestAdapter ?? { playedOrders: [], stopCount: 0 },
   );
 }
 
 async function playedOrders(page: Page): Promise<string[][]> {
   return (await readAdapter(page)).playedOrders;
+}
+
+async function stopCount(page: Page): Promise<number> {
+  return (await readAdapter(page)).stopCount;
 }
 
 async function lastOrder(page: Page): Promise<string[]> {
@@ -134,6 +139,54 @@ test.describe('game flow (REQ-040..047, A-10)', () => {
   });
 });
 
+test.describe('game abort (REQ-064)', () => {
+  test('the abort button is disabled in free play and enabled during a round (D1/D2)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    await expect(page.locator('#game-abort')).toBeDisabled();
+    await expect(page.locator('#game-abort')).toHaveText('Spiel abbrechen');
+    await startGame(page);
+    await expect(page.locator('#game-abort')).toBeEnabled();
+  });
+
+  test('aborting returns to free play: feedback cleared, counters stay, no new round (D3, AC3/AC5/AC6)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page);
+    const wrong = await otherNote(page, target);
+    await page.click(`[data-note="${wrong}"]`); // wrong attempt → feedback shown
+    await expect(page.locator('#feedback')).toHaveText(FEEDBACK_MISSED);
+    await expect(page.locator('#total-counter')).toHaveText('1');
+    await page.click('#game-abort');
+    await expect(page.locator('#feedback')).toHaveText(''); // AC6
+    await expect(page.locator('#total-counter')).toHaveText('1'); // AC5
+    await expect(page.locator('#correct-counter')).toHaveText('0');
+    await expect(page.locator('#game-abort')).toBeDisabled(); // back to free play
+    // A subsequent key press plays in free play without restarting a game
+    // (AC3): page.click = press + release → one order (press) + one stop
+    // (release), no target replay, "insgesamt" stays.
+    const ordersBefore = (await playedOrders(page)).length;
+    await page.click(`[data-note="${wrong}"]`);
+    expect((await playedOrders(page)).length).toBe(ordersBefore + 1);
+    await expect(page.locator('#total-counter')).toHaveText('1');
+    await expect(page.locator('#feedback')).toHaveText('');
+  });
+
+  test('during an open round a click still records [pressed note] then [target] (REQ-042/D9 regression)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page);
+    const wrong = await otherNote(page, target);
+    await page.click(`[data-note="${wrong}"]`); // press + release while the round is open
+    const orders = await playedOrders(page);
+    expect(orders.slice(-2)).toEqual([[wrong], [target]]);
+    await expect(page.locator('#game-abort')).toBeEnabled(); // round still open
+  });
+});
+
 test.describe('range selection (REQ-030..032, A-11)', () => {
   test('changing the range during a round rebuilds and restarts the game', async ({ page }) => {
     await page.goto(APP_URL);
@@ -193,8 +246,8 @@ test.describe('session model (REQ-035, REQ-056)', () => {
 test.describe('free play (REQ-011, REQ-022, REQ-047 AC1)', () => {
   test('plays tones before a game starts without touching the counters', async ({ page }) => {
     await page.goto(APP_URL);
-    // page.click = press + release; in free play the release adds no order
-    // (no reference tone exists — REQ-042 AC4): one order per click.
+    // page.click = press + release; in free play the release stops the tone
+    // (stopCount, REQ-065) and adds NO order: one order per click.
     await page.click('[data-note="F3"]');
     await page.click('[data-note="A3"]');
     expect(await playedOrders(page)).toEqual([['F3'], ['A3']]);
@@ -202,6 +255,25 @@ test.describe('free play (REQ-011, REQ-022, REQ-047 AC1)', () => {
     await expect(page.locator('#total-counter')).toHaveText('0');
     await startGame(page);
     await expect(page.locator('#total-counter')).toHaveText('1');
+  });
+});
+
+test.describe('free-play hold/release (REQ-065)', () => {
+  test('hold plays exactly one order; the release stops without a new order (AC2/AC3, D8/D10)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    const key = page.locator('#keyboard [data-note]').first();
+    // Synthetic touch pointer id ≠ Chromium's real mouse pointer id.
+    const touchInit = { pointerId: 42, pointerType: 'touch', button: 0, isPrimary: true };
+    await key.dispatchEvent('pointerdown', touchInit);
+    const ordersAfterPress = await playedOrders(page);
+    expect(ordersAfterPress).toHaveLength(1);
+    expect(ordersAfterPress[0]).toHaveLength(1);
+    const stopsBefore = await stopCount(page);
+    await key.dispatchEvent('pointerup', touchInit);
+    expect(await stopCount(page)).toBe(stopsBefore + 1); // release stops the tone
+    expect(await playedOrders(page)).toEqual(ordersAfterPress); // NO new order
   });
 });
 

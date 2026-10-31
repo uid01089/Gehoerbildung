@@ -16,6 +16,7 @@ export interface AppViewHandlers {
   onKeyPress(note: Note): void;
   onKeyRelease(): void;
   onGameStart(): void;
+  onGameAbort(): void;
   onRangeSelected(range: PitchRange): void;
   onLabelsToggled(): void;
 }
@@ -72,6 +73,7 @@ export class AppView implements AppViewContract {
       separatorElement: requireElement<HTMLElement>('range-separator'),
       upperSelectElement: requireElement<HTMLSelectElement>('range-upper-select'),
       startButtonElement: requireElement<HTMLButtonElement>('game-start'),
+      abortButtonElement: requireElement<HTMLButtonElement>('game-abort'),
       labelsToggleElement: requireElement<HTMLInputElement>('labels-toggle'),
       labelsToggleTextElement: requireElement<HTMLElement>('labels-toggle-text'),
       availableNotes,

@@ -36,6 +36,7 @@ const handlers: AppViewHandlers = {
   onKeyPress: (_note: Note) => {},
   onKeyRelease: () => {},
   onGameStart: () => {},
+  onGameAbort: () => {},
   onRangeSelected: (_range: PitchRange) => {},
   onLabelsToggled: () => {},
 };
@@ -45,6 +46,7 @@ const core: AppCoreContract = new AppCore({ catalog, engine, view, random });
 handlers.onKeyPress = (note) => core.onKeyPress(note);
 handlers.onKeyRelease = () => core.onKeyRelease();
 handlers.onGameStart = () => core.onGameStart();
+handlers.onGameAbort = () => core.onGameAbort();
 handlers.onRangeSelected = (range) => core.onRangeSelected(range);
 handlers.onLabelsToggled = () => core.onLabelsToggled();
 

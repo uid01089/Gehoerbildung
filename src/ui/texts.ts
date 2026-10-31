@@ -18,6 +18,7 @@ export const accuracyNeutral = '—';
 
 export const startGameLabel = 'Spiel starten';
 export const newGameLabel = 'Neues Spiel';
+export const abortGameLabel = 'Spiel abbrechen';
 export const rangeControlLabel = 'Tonumfang';
 export const rangeSeparator = '–';
 export const labelsToggleLabel = 'Notennamen zeigen';

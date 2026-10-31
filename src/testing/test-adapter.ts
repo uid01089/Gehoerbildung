@@ -12,6 +12,8 @@ export interface TestAdapter {
 
 export interface EarTrainingTestAdapter {
   readonly playedOrders: string[][];
+  /** Live count of stopPlayback calls on the fake engine (REQ-064/065 e2e). */
+  readonly stopCount: number;
 }
 
 declare global {
@@ -36,7 +38,7 @@ export function createSeededRandom(seed: number): Random {
  * Test-mode wiring per design.md §12.2: active ONLY in DEV builds (`vite dev`)
  * when the URL carries `?test=1`. Swaps in a silent fake audio engine and a
  * fake catalog (F3..F5) so e2e runs work without real MP3 assets, and exposes
- * the played orders (canonical note strings) on
+ * the played orders (canonical note strings) plus the stopPlayback counter on
  * `window.__earTrainingTestAdapter` for target assertions. Production builds
  * keep the real engine — `import.meta.env.DEV` is statically false there.
  */
@@ -63,6 +65,11 @@ export function setupTestMode(): TestAdapter | null {
       playedOrders.push(order.map(formatNote));
     },
   });
-  window.__earTrainingTestAdapter = { playedOrders };
+  window.__earTrainingTestAdapter = {
+    playedOrders,
+    get stopCount() {
+      return engine.stopPlaybackCalls;
+    },
+  };
   return { catalog, engine, random: createSeededRandom(20261031) };
 }

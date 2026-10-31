@@ -144,12 +144,12 @@ describe('attempt in retry (A-10, REQ-043 AC2)', () => {
   });
 });
 
-describe('keyReleased (Nutzerentscheid 2026-10-31, REQ-042)', () => {
-  it('in idle: no effects — a free-play release plays nothing (REQ-011/REQ-022)', () => {
+describe('keyReleased (Nutzerentscheid 2026-10-31, REQ-042/REQ-065)', () => {
+  it('in idle: emits exactly stopPlayback and leaves the state unchanged (REQ-065 AC2, D10)', () => {
     const state: GameState = { phase: 'idle' };
     const transition = reduceGameState(state, { kind: 'keyReleased' }, alwaysFirst);
     expect(transition.state).toBe(state);
-    expect(transition.effects).toEqual([]);
+    expect(transition.effects).toEqual([{ kind: 'stopPlayback' }]);
   });
 
   it('in firstAttempt: replays the target once, state unchanged', () => {

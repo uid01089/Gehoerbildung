@@ -174,12 +174,14 @@ describe('key release (REQ-042, Nutzerentscheid 2026-10-31)', () => {
     expect(header.counters).toEqual({ total: 1, correct: 0 });
   });
 
-  it('does nothing in free play — no reference tone exists', async () => {
+  it('stops the sounding free-play tone on release without a new order (REQ-065 AC2, D10)', async () => {
     const h = createHarness();
     await startReadySession(h);
-    h.core.onKeyPress(g3);
-    h.core.onKeyRelease();
+    h.core.onKeyPress(g3); // press → playNotes([g3]) with Ablöse
+    h.core.onKeyRelease(); // release of the last contact in idle → stopPlayback effect
+    // Press + immediate release: no additional order — the stop supersedes it (D8).
     expect(h.engine.playedOrders).toEqual([[g3]]);
+    expect(h.engine.stopPlaybackCalls).toBe(1);
     expect(h.view.lastHeader().game.phase).toBe('idle');
     expect(h.view.lastHeader().counters).toEqual({ total: 0, correct: 0 });
   });
@@ -202,6 +204,66 @@ describe('key release (REQ-042, Nutzerentscheid 2026-10-31)', () => {
     expect(h.view.lastMessage().key).toBe('noteUnavailable');
     h.core.onKeyRelease(); // the core decides by round state, not by which key
     expect(h.engine.playedOrders).toEqual([[f3], [f3]]);
+  });
+});
+
+describe('game abort (REQ-064, D1–D6)', () => {
+  it('ends an open round: playback stops, phase idle, counters stay (D3/D5)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onGameStart(); // counters 0/1
+    h.core.onKeyPress(fis3); // wrong attempt → retry with missed feedback
+    h.core.onGameAbort();
+    expect(h.engine.stopPlaybackCalls).toBe(1); // running playback stops immediately (D5)
+    const header = h.view.lastHeader();
+    expect(header.game.phase).toBe('idle');
+    expect(header.counters).toEqual({ total: 1, correct: 0 }); // abort is no counter reset (D3)
+    expect(header.startPending).toBe(false);
+  });
+
+  it('clears the round feedback through the return to free play (AC6)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onGameStart();
+    h.core.onKeyPress(fis3); // feedback 'missed'
+    h.core.onGameAbort();
+    // Idle state carries no feedback attribute; the projection renders none.
+    expect(h.view.lastHeader().game).toEqual({ phase: 'idle' });
+  });
+
+  it('aborts a pending start: nothing starts afterwards (D4/D6, AC8)', async () => {
+    const h = createHarness();
+    h.core.startSession(); // preparation pending
+    h.core.onGameStart(); // start clicked during preparation → startPending
+    expect(h.view.lastHeader().startPending).toBe(true);
+    h.core.onGameAbort();
+    expect(h.engine.stopPlaybackCalls).toBe(1);
+    const header = h.view.lastHeader();
+    expect(header.startPending).toBe(false); // cleared BEFORE the dispatch renders (D4)
+    expect(header.game.phase).toBe('idle');
+    h.engine.resolveNextPreparation(); // the still-running preparation resolves late
+    await flushAsync();
+    expect(h.engine.playedOrders).toHaveLength(0); // no delayed game start fires
+    expect(h.view.lastHeader().game.phase).toBe('idle');
+  });
+
+  it('is a defensive no-op in idle without a pending start', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    const headerCount = h.view.headerSessions.length;
+    h.core.onGameAbort();
+    expect(h.engine.stopPlaybackCalls).toBe(0); // no stop
+    expect(h.view.headerSessions.length).toBe(headerCount); // no dispatch, no render
+    expect(h.view.lastHeader().game.phase).toBe('idle');
+  });
+
+  it('leaves the counters of a started round untouched (0/1 stays, D3)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onGameStart(); // 0/1
+    h.core.onGameAbort();
+    expect(h.view.lastHeader().counters).toEqual({ total: 1, correct: 0 });
+    expect(h.engine.playedOrders).toEqual([[f3]]); // abort adds no playback order
   });
 });
 

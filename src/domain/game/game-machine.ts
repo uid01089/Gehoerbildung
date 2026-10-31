@@ -30,9 +30,10 @@ export type Random = () => number;
 /**
  * Game events (design.md §4.4): explicit start (button or range change, DD-6),
  * every key press as an attempt (DD-3 — also free play), the release of the
- * last held key contact (REQ-042: the target tone replays on release —
- * Nutzerentscheid 2026-10-31), and a core-decided end (range change interim,
- * broken target).
+ * last held key contact (REQ-042: the target tone replays on release;
+ * REQ-065: the free-play release stops the sounding tone — Nutzerentscheid
+ * 2026-10-31), and a core-decided end (abort, range change interim, broken
+ * target).
  */
 export type GameEvent =
   | { kind: 'gameStarted'; notePool: readonly Note[] }
@@ -46,10 +47,14 @@ export type GameEvent =
  * Nutzerentscheid 2026-10-31 every normal-flow order is SINGLE-note (REQ-042):
  * the pressed tone on press, the target tone on release — the engine's
  * slot-sequence machinery stays as infrastructure but is dormant in the
- * normal flow (DD-5).
+ * normal flow (DD-5). `stopPlayback` stops the running playback without a
+ * follow-up order (free-play release, REQ-065 AC2/D10) and is no playback
+ * order itself.
  */
 export type GameEffect =
-  { kind: 'playNotes'; notes: readonly Note[] } | { kind: 'counters'; event: CounterEvent };
+  | { kind: 'playNotes'; notes: readonly Note[] }
+  | { kind: 'counters'; event: CounterEvent }
+  | { kind: 'stopPlayback' };
 
 /** Pure transition result: next state plus effects in execution order. */
 export interface GameTransition {
@@ -91,12 +96,13 @@ export function reduceGameState(
     case 'attempt':
       return reduceAttempt(state, event.note, random);
     case 'keyReleased':
-      // Release of the last held key contact (Nutzerentscheid 2026-10-31,
-      // REQ-042): during an open round the target tone sounds again; in free
-      // play no reference tone exists, so the release plays nothing
-      // (REQ-011/REQ-022 stay as they are). The state never changes.
+      // Release of the last held key contact (Nutzerentscheid 2026-10-31):
+      // during an open round the target tone sounds again (REQ-042 AC2); in
+      // free play no reference tone exists, so the release stops the sounding
+      // pressed tone via the stopPlayback effect (REQ-065 AC2, D10). The
+      // state never changes.
       return state.phase === 'idle'
-        ? { state, effects: [] }
+        ? { state, effects: [{ kind: 'stopPlayback' }] }
         : { state, effects: [{ kind: 'playNotes', notes: [state.targetNote] }] };
     default: {
       const neverEvent: never = event;

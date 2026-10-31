@@ -98,17 +98,35 @@ export class AppCore implements AppCoreContract {
   }
 
   /**
-   * Release of the last held key contact (REQ-042, Nutzerentscheid
+   * Release of the last held key contact (REQ-042/REQ-065, Nutzerentscheid
    * 2026-10-31): during an open round the target note is replayed (the
-   * Ablöse cuts a still-sounding pressed tone); in free play no reference
-   * tone exists, so the release plays nothing. No unlock needed — the
-   * release belongs to the same gesture as the press that already unlocked.
+   * Ablöse cuts a still-sounding pressed tone); in free play the release
+   * stops the sounding pressed tone (stopPlayback effect, D10). No unlock
+   * needed — the release belongs to the same gesture as the press that
+   * already unlocked.
    */
   onKeyRelease(): void {
-    if (this.session.game.phase === 'idle') {
-      return; // free play: release is silent (REQ-011/REQ-022 unchanged)
-    }
     this.dispatch({ kind: 'keyReleased' });
+  }
+
+  /**
+   * Abort button (REQ-064, flow S6): ends the running game and returns to
+   * free play. Defensive no-op when no round is open and no start is pending
+   * (§11 case 13). Otherwise `startPending` is cleared BEFORE the dispatch so
+   * the single renderHeader inside it already reflects the discarded start
+   * (D4/D6); `gameEnded` brings the machine back to idle with no effects —
+   * the return to free play clears the round feedback (AC6) and leaves the
+   * counters untouched (D3, AC5). The running playback is then stopped
+   * directly on the engine (D5, DD-10) — no machine effect, no unlock (an
+   * abort is no audio gesture and starts nothing).
+   */
+  onGameAbort(): void {
+    if (this.session.game.phase === 'idle' && !this.session.startPending) {
+      return; // nothing to abort
+    }
+    this.session = { ...this.session, startPending: false };
+    this.dispatch({ kind: 'gameEnded' });
+    this.engine.stopPlayback();
   }
 
   /** Flow S4: range selection with validation and game restart (REQ-031/032). */
@@ -178,6 +196,9 @@ export class AppCore implements AppCoreContract {
       switch (effect.kind) {
         case 'playNotes':
           this.engine.playNotes(effect.notes);
+          break;
+        case 'stopPlayback':
+          this.engine.stopPlayback();
           break;
         case 'counters':
           counters = advanceCounters(counters, effect.event);

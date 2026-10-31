@@ -147,6 +147,28 @@ body {
   filter: brightness(1.08);
 }
 
+/* Abort button next to the start button (REQ-064, D1). */
+#game-abort {
+  background: var(--danger);
+  color: #fff;
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 16px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#game-abort:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+
+/* Disabled in free play; the disabled attribute keeps it announced (D2). */
+#game-abort:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 /* User-facing messages; each message stays until the next one (NFR-007). */
 #messages {
   min-height: 1.5em;
