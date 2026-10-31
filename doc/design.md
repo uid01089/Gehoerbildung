@@ -1,0 +1,1034 @@
+# Design — Gehörbildungs-App
+
+|             |                                                                                                                                                                                                                                                                                            |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Version** | 0.3                                                                                                                                                                                                                                                                                        |
+| **Datum**   | 2026-10-31                                                                                                                                                                                                                                                                                 |
+| **Status**  | Entwurf — zur Freigabe vorgelegt                                                                                                                                                                                                                                                           |
+| **Basis**   | `doc/requirements.md` v0.3 (freigabefähig) und `doc/architecture.md` v0.4 (freigegeben). Die Architektur-Entscheidungen D1–D5 (Vanilla TypeScript + Vite, PWA mit Precache-SW, Vitest + Playwright, Standard-Tonumfang F3–F4, keine fertige Library E9) werden als verbindlich übernommen. |
+
+---
+
+## 1. Zweck und Geltungsbereich
+
+Dieses Dokument konkretisiert die Architektur auf Code-Ebene (architecture.md §15):
+Modul-/Dateiaufteilung, Wertetypen, Spiel-Zustandsmaschine, Audio-Engine-Vertrag,
+Konkurrenz-/Abbruch-Regeln, Zählermodell, UI-Struktur sowie die offenen
+Konstanten-Entscheidungen **OF-A-2** (Pausenlänge) und **OF-A-4**
+(Lazy-Dekodierungs-Schwellwert). Es erfindet kein neues Verhalten; alle
+Präzisierungen gegenüber der Architektur sind als **DD-Entscheidungen** (§10)
+markiert und im Sync-Abschnitt (§14) verzeichnet.
+
+Die Typskizzen sind TypeScript-Skizzen (keine kompilierfähige Norm):
+Signaturen und Struktur sind verbindlich, Detailnamen können bei der
+Implementierung geringfügig verfeinert werden.
+
+**Sprach-Konvention (Nutzeranforderung, 2026-10-31 — revidiert gegenüber v0.1, siehe DD-8):**
+Alle Code-Identifikatoren (Module, Dateinamen, Typen, Funktionen, Variablen,
+Konstanten) sind **englisch** und beschreiben den Zweck. Deutsch bleibt bewusst
+auf drei Rollen beschränkt: (a) **UI-Strings/Meldungen** als zentrale,
+getrennte Konstanten in `ui/texts.ts` (i18n-artig — REQ-060), (b)
+**fachliche Datenwerte** der Domäne — deutsche Notennamen (`C`, `Cis`, …, `H`)
+und Dateinamen nach Konvention REQ-021 sind Domänen-_Daten_, kein Code, (c)
+die Prosa dieses Dokuments. Dateinamen in kebab-case.
+
+---
+
+## 2. Design-Leitsätze (aus dem Software-Design-Skill, bindend)
+
+- **Public Contracts vor Interna:** Schnittstellen (Maschine, Engine, Views)
+  sind zuerst definiert; Interna sind austauschbar.
+- **Reine Transformationen getrennt von I/O:** Domäne (GameMachine, PitchRange,
+  Counters) ist DOM-, Audio- und Timer-frei; Effekte sind sichtbarer Teil der API.
+- **Abhängigkeiten injizieren:** Zufall, Audio-Engine, Views und Katalog sind
+  Konstruktor-/Funktionsparameter — keine Globals, keine Service-Locators.
+- **Ein Owner pro State-Anteil:** Der Sitzungszustand (`SessionState`) hat
+  genau einen Owner je Feld (§7); abgeleitete Werte (MIDI-Nummer, Quote,
+  Button-Label) werden nicht doppelt gespeichert.
+- **Kein Framework, keine neuen Laufzeit-Abhängigkeiten** (D5/E9);
+  Build-Tools (Vite, vite-plugin-pwa) sind keine Laufzeitabhängigkeiten.
+- **Einfachstes Design:** keine Abstraktion ohne mindestens zwei reale
+  Nutzer; spekulative Generativität wird vermieden.
+
+---
+
+## 3. Modul- und Dateiaufteilung
+
+### 3.1 Projektstruktur
+
+```
+Gehoerbildung/
+├─ doc/                              requirements.md · architecture.md · design.md
+├─ public/
+│  ├─ assets/                        MP3-Tondaten  <Notenname><Oktave>.mp3 (REQ-020/021, A-2)
+│  ├─ icons/                         PWA-Icons (minimal)
+│  └─ manifest.webmanifest           Web-App-Manifest (REQ-002)
+├─ scripts/
+│  └─ generate-note-manifest.mjs     Build-Zeit: scannt public/assets, erzeugt NoteManifest (DD-9)
+├─ src/
+│  ├─ main.ts                        EINSTIEGSPUNKT: Kompositionswurzel — baut Katalog, Engine,
+│  │                                 Domäne, Kern und Views zusammen, startet die Sitzung (S5)
+│  ├─ core/
+│  │  ├─ types.ts                    Verträge (DI-Grenzen): AudioEngine · AppView · AppCore ·
+│  │  │                              MessageKey · SessionState
+│  │  └─ app-core.ts                 AppCore-Klasse: Orchestrierung — UI-Ereignisse → Domäne → Effekte (E7)
+│  ├─ domain/                        REIN: kein DOM, kein Audio, keine Timer, kein Storage
+│  │  ├─ music/
+│  │  │  ├─ note.ts                  Note · NoteName · midiNumber · compareNotes
+│  │  │  └─ pitch-range.ts           PitchRange · validateRange · enumerateRange · DEFAULT_RANGE
+│  │  ├─ game/
+│  │  │  └─ game-machine.ts          GameState · GameEvent · GameEffect · reduceGameState
+│  │  └─ counters/
+│  │     └─ counters.ts              CounterState · advanceCounters · accuracyPercentage
+│  ├─ infrastructure/
+│  │  ├─ audio-engine.ts             WebAudioEngine — implementiert den AudioEngine-Vertrag
+│  │  └─ note-catalog.ts             NoteCatalog-Klasse — Manifest-Zugriff, Dateipfade (Konvention REQ-021)
+│  └─ ui/
+│     ├─ texts.ts                    ZENTRALE deutsche UI-Strings/Meldungen (REQ-060, NFR-007)
+│     ├─ app-view.ts                 AppView-Klasse (implementiert AppView), Teil-View-Klassen zusammenführen
+│     ├─ keyboard-view.ts            KeyboardView-Klasse: Klaviatur-DOM + Pointer-Eingabe (REQ-010/012/013, REQ-061/062)
+│     ├─ controls-view.ts            ControlsView-Klasse: Tonumfang-Selects, Spielstart-Button, Beschriftungs-Toggle
+│     └─ status-view.ts              StatusView-Klasse: Zähler/Quote/Feedback-Zeile, Meldungsbereich (REQ-052/053)
+├─ index.html                        statisches Gerüst: Kopfzeile, Meldungsbereich, Tastaturbereich
+├─ tests/
+│  ├─ domain/…                       Vitest (rein, DOM-frei)
+│  ├─ core/…                         Vitest mit FakeAudioEngine/FakeAppView (DOM-frei)
+│  └─ e2e/…                          Playwright-Spezifikationen
+├─ vite.config.ts                    Vite + vite-plugin-pwa (Precache, D2/E6), publicDir: 'public'
+└─ package.json                      Skripte: dev, build (inkl. Manifest), test (Vitest), e2e (Playwright)
+```
+
+### 3.2 Abhängigkeitsrichtungen (nur nach unten, architecture.md §4)
+
+```mermaid
+flowchart TD
+    MAIN["main.ts — Kompositionswurzel: baut alle Module zusammen, startet die Sitzung"]
+
+    subgraph UI["ui/ — Präsentation (kein eigener Fachzustand)"]
+        VIEWS["app-view · keyboard-view · controls-view · status-view"]
+        TEXTS["texts.ts — zentrale deutsche UI-Strings/Meldungen"]
+    end
+
+    subgraph CORE["core/"]
+        APPCORE["app-core.ts — AppCore: Orchestrierung, Effektausführung"]
+        TYPES["types.ts — Verträge: AudioEngine · AppView · MessageKey · SessionState"]
+    end
+
+    subgraph DOMAIN["domain/ — rein: kein DOM, kein Audio, keine Timer"]
+        GAME["game-machine.ts — reduceGameState"]
+        MUSIC["music/ — Note · PitchRange · DEFAULT_RANGE"]
+        COUNTERS["counters.ts — CounterState · advanceCounters · accuracyPercentage"]
+    end
+
+    subgraph INFRA["infrastructure/"]
+        ENGINE["audio-engine.ts — WebAudioEngine"]
+        CATALOG["note-catalog.ts — NoteCatalog"]
+        MANIFEST["NoteManifest — Build-generiert"]
+    end
+
+    MAIN --> UI
+    MAIN --> CORE
+    MAIN --> DOMAIN
+    MAIN --> INFRA
+
+    APPCORE -->|"reduceGameState"| GAME
+    APPCORE --> COUNTERS
+    APPCORE -->|"Fachwerte"| MUSIC
+    APPCORE -->|"Ereignisse · render-Aufrufe"| VIEWS
+    VIEWS -->|"Handler: onKeyPress · onGameStart · onRangeSelected · onLabelsToggled"| APPCORE
+    APPCORE -.->|"Verträge"| TYPES
+    VIEWS -.->|"nur Typen"| TYPES
+    ENGINE -.->|"implementiert AudioEngine-Vertrag"| TYPES
+    VIEWS --> TEXTS
+    ENGINE --> CATALOG
+    CATALOG --> MANIFEST
+    GAME --> MUSIC
+```
+
+- **Auflösung der Architektur-Stelle „Katalog ⇄ Audio-Engine“ (§3):** gerichtete
+  Kante `AudioEngine → NoteCatalog` (Engine löst Pfade auf und lädt). Der Katalog
+  selbst kennt die Engine nicht. „Katalog benötigt Audio-Engine“ aus
+  architecture.md §3 wird damit als „die Engine nutzt den Katalog“ realisiert.
+- **Auflösung von „Tonumfang-Modell benötigt Tondaten-Katalog“ (§3):** nicht als
+  Domäne→Infrastruktur-Kante. Die Auswahl-Optionen der UI werden aus
+  `NoteCatalog.availableNotes()` vom **Kern** beliefert (AA-1); die Domäne
+  validiert nur den Bereichswert selbst.
+- Die **GameMachine** kennt keinen Tonumfang und keine Verfügbarkeit — sie
+  erhält den Zielton-Vorrat als Wert im Ereignis (`notePool`, DD-7).
+- Die Dateinamen-Konvention (REQ-021) kennt ausschließlich `note-catalog.ts`
+  (und das Build-Skript); Spiel-Logik und UI arbeiten nur mit `Note`-Werten.
+
+### 3.3 Einstiegspunkt (`src/main.ts`)
+
+Reihenfolge (Kompositionswurzel, alles per Konstruktor injiziert):
+
+1. `NoteCatalog`-Klasse aus generiertem Manifest erstellen (`new NoteCatalog(noteManifest)`).
+2. `WebAudioEngine`-Klasse mit Katalog erstellen; Vertrag aus `core/types.ts`.
+3. Views erstellen (`new AppView(handlers, catalog.availableNotes())`; Handler werden
+   von ihnen late-bound aufgerufen — siehe unten).
+4. `AppCore`-Klasse mit `{ catalog, engine, view, random: () => Math.random() }`
+   erstellen (AA-4) und `core.startSession()` aufrufen → Fluss S5 (§7).
+5. PWA-Registrierung (Service Worker) — nur Build-Artefakt, keine Logik.
+
+Die Handler-Bindung folgt der Erzeugungsreihenfolge (erst Views, dann Kern): die
+Views halten ein von der Kompositionswurzel übergebenes Handlers-Objekt und
+lesen dessen Eigenschaften zur Ereigniszeit (late binding); `main.ts` ersetzt
+die Eigenschaften nach der Core-Erzeugung durch Delegation an den Kern.
+
+---
+
+## 4. Wertetypen (Domäne)
+
+### 4.1 Ton (`domain/music/note.ts`)
+
+```ts
+export type NoteName =
+  'C' | 'Cis' | 'D' | 'Dis' | 'E' | 'F' | 'Fis' | 'G' | 'Gis' | 'A' | 'Ais' | 'H';
+// deutsche Notennamen — fachliche Datenwerte (A-3, AA-1), KEINE Code-Sprache
+
+export interface Note {
+  readonly name: NoteName;
+  readonly octave: number; // wissenschaftliche Pitch-Notation, C4 = mittleres C (OF-1)
+}
+
+export function midiNumber(note: Note): number; // (octave + 1) * 12 + semitoneIndex(name)
+export function compareNotes(a: Note, b: Note): number; // Ordnung für Aufzählung/Sortierung
+```
+
+- **Halbtonindizes (`semitoneIndex`):** C=0, Cis=1, D=2, Dis=3, E=4, F=5,
+  Fis=6, G=7, Gis=8, A=9, Ais=10, H=11. Beispiele: C4 = 60, F3 = 53, H4 = 71.
+- `midiNumber` ist **abgeleitet** und wird nicht in `Note` gespeichert
+  (kein doppelter Wahrheitsgehalt); sie dient Vergleich, Aufzählung und der
+  Katalog-Sortierung.
+- B-Vorzeichennamen (Ces, Des, Es, Ges, As, B) sind **keine eigenen Werte** —
+  enharmonische Verwechslungen der Kreuz-Namen (A-3 Klärung, AA-1).
+- `Note` ist ein reiner Wert (readonly, strukturelle Gleichheit genügt).
+
+### 4.2 Tonumfang (`domain/music/pitch-range.ts`)
+
+```ts
+export interface PitchRange {
+  readonly lowestNote: Note;
+  readonly highestNote: Note; // Grenztöne inklusive (REQ-012 AC1)
+}
+
+export type RangeValidation =
+  { outcome: 'valid' } | { outcome: 'invalid'; reason: 'lowerAboveUpper' | 'tooShort' };
+
+export function validateRange(range: PitchRange): RangeValidation;
+export function countNotes(range: PitchRange): number; // Distanz in Halbtönen + 1
+export function enumerateRange(range: PitchRange): readonly Note[]; // aufsteigend, Grenztöne inklusive
+export const DEFAULT_RANGE: PitchRange; // F3–F4 (REQ-035, A-12) → 13 Töne
+```
+
+- Validierung (REQ-031): `midiNumber(lowestNote) > midiNumber(highestNote)` →
+  `lowerAboveUpper` (AC1); Distanz < 2 Halbtöne (identische Grenztöne,
+  1 Ton) → `tooShort` (AC2, Begründung: REQ-044 AC2 verlangt Folgeton ≠ Zielton).
+  Beide Gründe erhalten eigene, ursachennennende Meldungen (NFR-007).
+- „Auswahl auf verfügbare Töne begrenzt“ (REQ-030 AC3) liegt **nicht** in der
+  Validierung, sondern strukturell: die Auswahllisten bieten nur Manifest-Töne
+  an (AA-1, DD-7). Validierung prüft den Wert, nicht den Dateibestand.
+- Die Aufzählung eines Bereichs ist bei einem `PitchRange` **stets geschlossen**
+  (chromatisch); Löcher entstehen erst durch Laufzeit-Ausschlüsse — diese
+  behandelt der Kern als `playableNotes`-Liste (§7, DD-7).
+
+### 4.3 Tondaten-Katalog / MP3-Manifest (Build-Zeit, `infrastructure/`)
+
+```ts
+// infrastructure/note-catalog.ts — Vertrag
+export interface NoteCatalog {
+  availableNotes(): readonly Note[]; // aus Build-Manifest, aufsteigend (readonly)
+  filePath(note: Note): string; // z. B. '/assets/Fis3.mp3'
+}
+
+// generiert (scripts/generate-note-manifest.mjs) — readonly-Daten, keine Logik:
+export interface NoteManifest {
+  readonly notes: readonly Note[];
+}
+```
+
+- **Erzeugung (DD-9):** Build-Skript scannt `public/assets/*.mp3`, parst
+  Dateinamen gegen die Konvention `^(C|Cis|D|Dis|E|F|Fis|G|Gis|A|Ais|H)[0-8]\.mp3$`
+  und schreibt das Manifest (JSON, importiert als typisiertes Modul).
+  Build **schlägt fehl** bei: unparsebarem Namen, doppeltem Ton
+  (enharmonische Kollision, z. B. `Fis3.mp3` + `Ges3.mp3`) — das stützt die
+  Verifikation OF-R2-1, sobald reale Dateien vorliegen.
+- **NFR-006:** eine nachgetragene MP3 nach Konvention + Neubau = verfügbar,
+  ohne Logikänderung (Manifest regeneriert sich).
+- Fehlende Dateien entstehen im System nicht als „Ton“: Das Manifest listet
+  nur Vorhandenes → REQ-020 AC2/REQ-030 AC3 sind auf Build-Ebene strukturell
+  erfüllt; Laufzeit-Dekodierfehler sind der Ausnahmepfad (§11).
+- MP3s liegen unter `public/assets/` (DD-9): stabile URLs, precachefähig durch
+  den Service Worker (D2/E6), kein Hash-Import-Graph für Binärdaten.
+
+### 4.4 Diskriminanten für Zustand/Ereignisse/Effekte (`domain/game/game-machine.ts`)
+
+```ts
+export type Feedback = 'none' | 'correct' | 'missed';
+
+export type GameState =
+  | { phase: 'idle' } // freies Spiel (REQ-047 AC1)
+  | { phase: 'firstAttempt'; targetNote: Note; feedback: 'none' | 'correct' }
+  | { phase: 'retry'; targetNote: Note; feedback: 'missed' }; // Invariante: retry ⇒ letzte Bewertung 'missed'
+```
+
+- Drei diskrete Zustände exakt wie architecture.md §6. Die **Erstversuch-Regel
+  (A-10) steckt im Zustandstyp**: „Erstversuch ausstehend“ und „mind. ein
+  Fehlversuch“ sind unterschiedliche Varianten — kein boolesches Flag (E4).
+  Namens-Mapping: `Inaktiv` ↔ `idle`, „Runde — Erstversuch ausstehend“ ↔
+  `firstAttempt`, „Runde — Retry“ ↔ `retry`.
+- `feedback` ist Zustandsattribut (DD-4): zeigt das Ergebnis des letzten
+  Versuchs rein visuell an (REQ-043 AC3) und bleibt stehen bis zum nächsten
+  Versuch oder Spiel(neu)start — **keine Timer**. Die Anzeige-Texte („Getroffen!“,
+  „Verfehlt …“) sind deutsche UI-Strings in `ui/texts.ts`.
+- `retry` trägt `feedback: 'missed'` typisch eingeengt; die Invariante ist
+  damit vom Compiler geprüft.
+
+```ts
+export type Random = () => number; // AA-4: Standard Math.random, injizierbar
+
+export type GameEvent =
+  | { kind: 'gameStarted'; notePool: readonly Note[] } // Zielauswahl-Universum (Bereich ∩ verfügbar), ≥ 2
+  | { kind: 'attempt'; note: Note } // jeder Tastendruck (auch im freien Spiel, DD-3)
+  | { kind: 'gameEnded' }; // Anlass entscheidet der Kern (§7, §8)
+
+export type CounterEvent = 'countersReset' | 'roundStarted' | 'roundCorrect';
+
+export type GameEffect =
+  | { kind: 'playNotes'; notes: readonly Note[] } // Reihenfolge signifikant (REQ-042, A-4)
+  | { kind: 'counters'; event: CounterEvent };
+```
+
+```ts
+export function reduceGameState(
+  state: GameState,
+  event: GameEvent,
+  random: Random,
+): { state: GameState; effects: readonly GameEffect[] };
+```
+
+- **Ein Übergang erzeugt höchstens einen Wiedergabe-Auftrag** (DD-5): beim
+  korrekten Versuch ist die Tonfolge `[target, attempt, next]` (alter Zielton,
+  Tastenton, neuer Zielton) **ein** Auftrag — die Engine darf die
+  Nachfolge-Runde nicht als neuen, abbrechenden Auftrag behandeln
+  (architecture.md §6 Hinweis „Ton–Ton–neuer Ton“).
+- Zielton-Ziehung: gleichverteilt aus `notePool`, **ohne** den bisherigen
+  `targetNote`, sofern ein vorheriger existiert (REQ-044 AC2; bei
+  notePool-Größe 2 deterministisch der andere Ton). Vorbedingung
+  `notePool.length ≥ 2` wird vom Kern garantiert (Guard, §7 — Spiegel von
+  REQ-031 AC2/REQ-044).
+
+### 4.5 Übergangstabelle (konkretisiert architecture.md §6)
+
+| Von              | Ereignis             | Nach                                                     | Effekte (in Reihenfolge)                                                                           |
+| ---------------- | -------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| any              | `gameStarted`        | `firstAttempt` (Zielton gezogen, feedback `none`)        | `countersReset`, `roundStarted`, `playNotes([targetNote])` — REQ-047 AC2                           |
+| `idle`           | `attempt`            | `idle`                                                   | `playNotes([note])` — freies Spiel (S1, DD-3), Zähler unverändert (REQ-047 AC1)                    |
+| `firstAttempt`   | `attempt` = Zielton  | `firstAttempt` (neuer Zielton ≠ alt, feedback `correct`) | `roundCorrect`, `roundStarted`, `playNotes([target, attempt, next])` — REQ-043 AC1, REQ-044        |
+| `firstAttempt`   | `attempt` ≠ Zielton  | `retry` (Zielton unverändert, `missed`)                  | `playNotes([target, attempt])` — REQ-045, keine Zählerwirkung                                      |
+| `retry`          | `attempt` = Zielton  | `firstAttempt` (neuer Zielton ≠ alt, `correct`)          | `roundStarted`, `playNotes([target, attempt, next])` — **kein** `roundCorrect` (A-10, REQ-043 AC2) |
+| `retry`          | `attempt` ≠ Zielton  | `retry` (`missed`)                                       | `playNotes([target, attempt])` — REQ-050 AC1                                                       |
+| any              | `gameEnded`          | `idle`                                                   | keine (Kern entscheidet Anlass/Verfügbarkeit, §7/§8)                                               |
+| `idle`/`round-*` | ungültiger Tonumfang | unverändert                                              | keine (Kern meldet, REQ-031 AC3 — kein Maschinen-Ereignis)                                         |
+
+Die Maschine als Diagramm (Effektdetails stehen in der Tabelle):
+
+```mermaid
+stateDiagram-v2
+    state "idle — freies Spiel" as idle
+    state "firstAttempt — Erstversuch ausstehend" as firstAttempt
+    state "retry — mind. ein Fehlversuch" as retry
+
+    [*] --> idle
+    idle --> firstAttempt : gameStarted — countersReset · roundStarted · playNotes([targetNote])
+    idle --> idle : attempt — freies Spiel, playNotes([note])
+    firstAttempt --> firstAttempt : attempt = targetNote — roundCorrect · roundStarted · playNotes([target, attempt, next])
+    firstAttempt --> retry : attempt ≠ targetNote — playNotes([target, attempt])
+    retry --> firstAttempt : attempt = targetNote — roundStarted, KEIN roundCorrect (A-10) · playNotes([target, attempt, next])
+    retry --> retry : attempt ≠ targetNote — playNotes([target, attempt])
+    firstAttempt --> idle : gameEnded
+    retry --> idle : gameEnded
+```
+
+Tonumfang-Wechsel während Runde (REQ-032 AC2, A-11) ist **kein** eigenes
+Maschinen-Ereignis: der Kern sendet `gameEnded`, bereitet den neuen Bereich
+vor und löst danach `gameStarted` mit dem neuen Vorrat aus (§7 S4, DD-6) —
+das neue Spiel ist damit semantisch derselbe Übergang wie ein Button-Start
+(ein Owner für „Zähler-Zurücksetzen“).
+
+`gameStarted` ist von **jedem** Zustand aus zulässig — auch als „Neues
+Spiel“ während einer Runde (REQ-047 AC3: „bis ein neues Spiel gestartet oder
+der Tonumfang geändert wird“); architecture.md §6 listet den Inaktiv-Fall,
+die Erweiterung auf „any“ folgt wörtlich aus REQ-047 AC2 (Zustand und
+Zähler zurück, erste Runde).
+
+---
+
+## 5. Zähler/Statistik-Modell (`domain/counters/counters.ts`)
+
+```ts
+export interface CounterState {
+  readonly total: number; // Runden (vorgegebene Zieltöne), REQ-050
+  readonly correct: number; // Runden, deren ERSTER Versuch korrekt war, REQ-051 (A-10)
+}
+
+export function advanceCounters(state: CounterState, event: CounterEvent): CounterState;
+export function accuracyPercentage(state: CounterState): number | null; // null ⇒ UI zeigt '—' (REQ-053 AC2)
+```
+
+- `roundStarted` → `total + 1` (genau einmal je Rundenbeginn, REQ-050
+  AC1); `roundCorrect` → `correct + 1` (nur von `firstAttempt`-Treffer-
+  Übergängen emittiert, A-10); `countersReset` → `{0, 0}` (nur im
+  `gameStarted`-Übergang, REQ-047 AC2 / A-11).
+- **Fehlversuche erzeugen kein Ereignis** — sie sind im Modell unsichtbar
+  (REQ-050 AC1, A-5).
+- **Invarianten** (durch Ereignis-Reihenfolge konstruiert, Dev-Assert +
+  Einheitstests): `correct ≤ total` zu jedem Zwischenschritt; korrekter
+  Versuch emittiert `roundCorrect` **vor** `roundStarted`, sodass die
+  Invariante nie verletzt wird.
+- `accuracyPercentage` = `Math.round(correct / total * 100)`, `null` bei
+  `total === 0` (Neutral-Element, REQ-053 AC2). Rein abgeleitet, nicht
+  gespeichert.
+- **Session-only (REQ-056):** der Stand lebt ausschließlich im Kern-Speicher;
+  kein localStorage/IndexedDB/Cookie im gesamten Code.
+
+---
+
+## 6. Audio-Engine
+
+### 6.1 Vertrag (`core/types.ts`) — Implementierung in `infrastructure/audio-engine.ts`
+
+```ts
+export interface AudioEngine {
+  prepareRange(range: PitchRange): Promise<RangePreparation>; // Vor-Dekodierung des Bereichs
+  playNotes(notes: readonly Note[]): void; // EIN Auftrag; bricht laufende Wiedergabe sofort ab (Ablöse)
+  stopPlayback(): void; // ohne Nachfolge-Auftrag (z. B. Tonumfang-Wechsel)
+  unlock(): void; // AudioContext-Resume — synchron in der Nutzergeste aufrufen
+  onNoteError(handler: (note: Note) => void): void; // Lad-/Dekodierfehler je Ton (REQ-020 AC2)
+}
+
+export interface RangePreparation {
+  readonly range: PitchRange;
+  readonly failedNotes: readonly Note[]; // im Vollmodus entdeckte Defekte; Lazy-Modus: leer (§6.3)
+}
+```
+
+- Ein Auftragstyp `playNotes` statt `playNote` + `playSequence` (DD-5):
+  ein einziger Kündigungs-/Warteschlangenpfad; freies Spiel ist `[note]`.
+- `playNotes([])` ist defensiv wie `stopPlayback()` (im Normalfluss nie
+  erzeugt).
+
+### 6.2 Wiedergabemodell: Ablöse + Slot-Sequenz (REQ-022, REQ-042)
+
+- **Ablöse (Interrupt):** ein neuer Auftrag stoppt die laufende Kette
+  **sofort** (Fade ≈ 15 ms, `INTERRUPT_FADE_SECONDS`, gegen Klicken) und
+  startet **sofort** — kein eingefügter Abstand (REQ-022 AC1/AC2). Gilt für
+  freies Spiel, Spielstart und neuen Versuch während laufender
+  Vergleichssequenz (AA-2).
+- **Slot-Sequenz (innerhalb eines Auftrags):** Ton i erhält ein festes
+  Zeitfenster von `SEQUENCE_GAP_SECONDS` (DD-1, 0,4 s), geplant über
+  `AudioContext`-Zeit (samplegenau): Slot i+1 wird beim Beginn von Slot i auf
+  `start(i) + SEQUENCE_GAP_SECONDS` geplant; gleichzeitig wird Quelle i mit
+  ~40 ms Fade-out (`SLOT_FADE_SECONDS`) exakt auf den Beginn von Slot i+1
+  ausgetaktet. Ergebnis: **nie zwei Töne gleichzeitig hörbar** (REQ-022 AC3,
+  strikt — auch keine Ausklang-Überlappung), Tempo unabhängig von
+  Dateilängen.
+- **Hold bei undekodiertem Ton:** ist der Puffer eines Slots noch nicht bereit,
+  hält die Kette an dem Slot; der Ton startet bei Dekodierabschluss
+  („play-when-ready“), die Folgeslots folgen mit `SEQUENCE_GAP_SECONDS` ab dem
+  tatsächlichen Beginn. Betrifft nur den Startzeitraum bzw. Lazy-Modus.
+- **Dekodierfehler im Auftrag:** `onNoteError(note)` feuert, der Ton entfällt
+  aus der Kette, die Rest-Kette läuft weiter (einzelner Zielton ⇒ Kette endet).
+- **Puffer-Cache:** `Map<Note, AudioBuffer>` pro Ton; kein Eviction;
+  Bereichswechsel dekodiert nur neue Töne (architecture.md §7). Begründung DD-2.
+
+Korrekt-Versuch-Fall (drei Töne als **ein** Auftrag) und Abbruch durch einen
+weiteren Versuch:
+
+```mermaid
+sequenceDiagram
+    participant U as Nutzer
+    participant C as AppCore
+    participant E as AudioEngine
+    U->>C: Tastendruck — Versuch, korrekt
+    C->>E: playNotes([target, attempt, next]) — EIN Auftrag, DD-5
+    E->>E: t=0 — Ton 1 Zielton startet, Slot 0,4 s
+    E->>E: t=0,4 — Fade-out Ton 1 (40 ms), Ton 2 Tastenton startet
+    E->>E: t=0,8 — Fade-out Ton 2 (40 ms), Ton 3 neuer Zielton startet
+    Note over U,E: Korrekt-Fall — Ton–Ton–neuer Ton (architecture.md §6)
+    alt weiterer Tastendruck während laufender Sequenz (AA-2)
+        U->>C: Tastendruck — neuer Versuch
+        C->>E: playNotes([target, attempt]) — Ablöse: laufende Sequenz sofort abgebrochen
+    end
+```
+
+### 6.3 Vor-Dekodierung und Lazy-Modus (OF-A-4 → DD-2)
+
+- `prepareRange` dekodiert im **Vollmodus** (Bereich ≤ `LAZY_DECODE_THRESHOLD`
+  = 24 Töne) alle Töne und resolved mit `failedNotes`. Im **Lazy-Modus**
+  (> 24 Töne) startet es nur die Hintergrund-Serie (sequenziell, je ein Ton,
+  aufsteigend) und resolved sofort; Fehler surfen dann ausschließlich über
+  `onNoteError`.
+- Trade-off im Lazy-Modus (dokumentiert): der **erste** Druck eines noch
+  undekodierten Tons kann ~100–300 ms Latenz haben (Fetch aus Bundle-Cache +
+  Dekodierung); danach ist der Ton aufgewärmt. Vollmodus hält NFR-002 für
+  jeden Ton von Anfang an.
+- Der ≥-2-Guard für `playableNotes` ist im Vollmodus anhand
+  `failedNotes` verifizierbar; im Lazy-Modus basiert er nur auf
+  Manifest-Verfügbarkeit (akzeptierte Asymmetrie, Defekte sind Ausnahmen).
+
+### 6.4 Unlock-Handling (Mobile) und Unterbrechungen
+
+- Der `AudioContext` wird beim ersten Bedarf erstellt (erster
+  `prepareRange`-Aufruf beim Sitzungsstart; Startzustand `suspended`).
+  Dekodierung funktioniert auch bei `suspended`.
+- `unlock()` = `resume()`; der Kern ruft es **synchron am Anfang** jedes
+  Nutzergeste-Handlers auf (`onKeyPress`, `onGameStart` — beides echte
+  Gesten; iOS-Anforderung „Resume innerhalb der Geste“).
+- Tab-Wechsel/Unterbrechung (Anruf, iOS `interrupted`): die Kontext-Zeit friert
+  bei `suspended`, geplante Slots bleiben relativ gültig; bei Rückkehr in den
+  Vordergrund versucht die Engine best-effort `resume()`; scheitert es, stellt
+  der nächste Nutzergeste-Aufruf (`unlock()` in jedem Handler) die Wiedergabe
+  wieder her; geplante Aufträge gehen dabei nicht verloren.
+
+---
+
+## 7. App-Kern (`core/app-core.ts`) — Sitzungszustand und Orchestrierung
+
+### 7.1 Sitzungszustand (genau ein Owner je Feld)
+
+```ts
+export interface SessionState {
+  readonly range: PitchRange; // Owner: Kern — letzte GÜLTIGE Einstellung (REQ-031 AC3)
+  readonly game: GameState; // Owner: GameMachine (unverändert übernommen)
+  readonly counters: CounterState; // Owner: Counter-Modul (Effekte der Maschine anwenden)
+  readonly playableNotes: readonly Note[]; // Owner: Kern — enumerateRange(range) ∩ verifiziert verfügbar
+  readonly labelsVisible: boolean; // Owner: Kern — Anzeigezustand (REQ-062/063), nicht persistiert
+  readonly startPending: boolean; // Owner: Kern — Neustart wartet auf Bereichsvorbereitung (DD-6)
+}
+```
+
+Alle Felder werden pro Ereignis **unveränderlich neu** aufgebaut (kein
+In-Place-Mutieren); abgeleitete Anzeigen (Quote, Button-Label, Feedback-Zeile)
+werden nur beim Rendern berechnet, nicht gespeichert.
+
+### 7.2 Verträge (DI-Grenzen, DOM-frei testbar)
+
+```ts
+export type MessageKey =
+  | 'rangeReversed'
+  | 'rangeTooShort' // REQ-031 AC1/AC2 (NFR-007)
+  | 'noteUnavailable' // REQ-020 AC2
+  | 'gameAbortedTargetUnavailable' // NFR-007 (Ausnahme, §11)
+  | 'tooFewPlayableNotes'; // Guard-Fall (§11)
+
+export interface AppView {
+  renderHeader(session: SessionState): void; // Zähler/Quote/Feedback/Button-Label (jedes Ereignis)
+  renderKeyboard(session: SessionState): void; // nur bei strukturellen Änderungen (Tonumfang,
+  // Beschriftung, Verfügbarkeit) — DOM-Stabilität
+  showMessage(key: MessageKey, note?: Note): void; // Rolle 'alert'; Text aus ui/texts.ts
+}
+
+export interface AppCore {
+  startSession(): void; // Fluss S5 (§7.3)
+  onKeyPress(note: Note): void;
+  onGameStart(): void;
+  onRangeSelected(range: PitchRange): void;
+  onLabelsToggled(): void;
+}
+```
+
+- Views erhalten die Handler als injizierte Callbacks und kennen außer den
+  Typen aus `core/types.ts` nichts — die UI bleibt austauschbar (architecture
+  §3/§4) und der Kern in Unit-Tests mit Fake-View DOM-frei prüfbar.
+- **Texttrennung:** der Kern nennt nur `MessageKey`; die deutsche
+  Formulierung liegt zentral in `ui/texts.ts` (REQ-060, NFR-007, architecture
+  §9 „ein Ort im Code“).
+- **Klassen-Implementierungen (Nutzeranforderung 2026-10-31, design v0.3):**
+  Alle vier Verträge werden durch Klassen implementiert — `WebAudioEngine`
+  (infrastructure/audio-engine.ts), `NoteCatalog` (infrastructure/note-catalog.ts),
+  `AppView` (ui/app-view.ts, mit den Teil-View-Klassen `KeyboardView`,
+  `ControlsView`, `StatusView` und schmalen, gleichdateiigen Interfaces) und
+  `AppCore` (core/app-core.ts). Abhängigkeiten per Konstruktor-Injektion;
+  State ist privat (public nur die Vertragsmethoden). Die Domäne (§4) bleibt
+  bewusst rein funktional: Reducer und Werttyp-Helfer sind keine Instanz-
+  Kandidaten (Testbarkeit ohne Instanz, DD-„einfachstes Design“).
+
+### 7.3 Kern-Flüsse (S1–S5 analog architecture.md §5, konkretisiert)
+
+**Effektausführung (E7):** nach jedem Maschinen-Schritt werden die Effekte **in
+Reihenfolge** ausgeführt (`playNotes` → Engine; `counters`-Ereignisse →
+`advanceCounters`); danach genau **ein** `renderHeader`-Aufruf (Zwischenstände
+wie „Zähler kurz 0/0“ erscheinen nie im DOM). Der Ereignisfluss:
+
+```mermaid
+flowchart LR
+    IN["UI-Ereignis: onKeyPress · onGameStart · onRangeSelected · onLabelsToggled"] --> CORE["AppCore"]
+    CORE -->|"reduceGameState(state, event, random)"| MACHINE["GameMachine"]
+    MACHINE -->|"neues GameState + GameEffect-Liste"| CORE
+    CORE -->|"playNotes"| ENGINE["AudioEngine"]
+    CORE -->|"advanceCounters"| COUNTERS["CounterState"]
+    CORE -->|"renderHeader · renderKeyboard · showMessage"| VIEW["AppView"]
+```
+
+- **S5 — Sitzungsstart:** `DEFAULT_RANGE` (F3–F4), Zähler `{0,0}`,
+  Spiel `idle`, `playableNotes` zunächst leer, `startPending = false`;
+  `renderHeader`/`renderKeyboard`; `prepareRange(F3–F4)` → Resolve:
+  `playableNotes = enumerateRange(range)` ohne `failedNotes`, `failedNotes`
+  → Meldung + Taste sperren (REQ-020 AC2). Standardbereich = 13 Töne =
+  Vollmodus.
+- **S1 — Tastendruck (freies Spiel, DD-3: läuft über die Maschine):**
+  `unlock()`; Ton nicht in `playableNotes` → `showMessage('noteUnavailable')`,
+  **kein** stummes Spiel (REQ-020 AC2); sonst
+  `reduceGameState(game, { kind: 'attempt', note }, random)` → Effekte
+  ausführen → render.
+- **S2 — Spielstart-Button:** `unlock()`; wenn eine Bereichsvorbereitung
+  noch läuft (`preparationRunId` noch nicht abgeschlossen, §8) oder
+  `startPending` bereits gesetzt ist → `startPending = true`
+  (kein verlorener Klick; der Start feuert nach Vorbereitungsabschluss,
+  §11 Fall 7); sonst Guard `playableNotes.length ≥ 2`, sonst Meldung
+  `tooFewPlayableNotes`; sonst `gameStarted { notePool: playableNotes }`
+  → Effekte (`countersReset`, `roundStarted`, `playNotes([targetNote])`).
+  Der Zielton wird **nicht** hervorgehoben (REQ-040 AC2 — strukturell: es
+  existiert im Code keine Hervorhebungslogik).
+- **S3 — Versuch während Runde:** wie S1; bei korrektem Versuch enthält der
+  eine Auftrag die Sequenz `[target, attempt, next]` (kein Ablöse-Bruch
+  zwischen den drei Tönen, nur Slots — architecture.md §5 S3).
+- **S4 — Tonumfang-Wechsel** (REQ-030/031/032, A-11):
+  1. `validateRange` → `invalid`: Meldung (`rangeReversed` /
+     `rangeTooShort`), **keine Änderung** — alte Einstellung bleibt wirksam
+     (REQ-031 AC3), Spiel läuft unberührt weiter.
+     → `valid` und **identisch** zum aktuellen: No-op (kein „Wechsel“, kein
+     Neustart).
+  2. `valid` und neu — synchron: `range` neu; falls Spiel aktiv →
+     `gameEnded` (Spielzustand → `idle`); **sofort** `renderKeyboard`
+     (REQ-032 AC1, REQ-012 AC3, ohne Neuladen); `stopPlayback()`;
+     `startPending = true` falls ein Spiel aktiv war (A-11: es beginnt ein
+     neues Spiel).
+  3. `prepareRange(neu)` → Resolve (Stale-Schutz, §8): `playableNotes`
+     neu, `failedNotes` → Meldung; wenn `startPending` →
+     `gameStarted { notePool: playableNotes }` (neues Spiel; Zähler-
+     Zurücksetzen gebunden an diesen Übergang, DD-6) → `startPending =
+false`; render.
+
+Ablauf eines Tonumfang-Wechsels (S4):
+
+```mermaid
+sequenceDiagram
+    participant U as Nutzer — Steuerung
+    participant C as AppCore
+    participant D as Domäne — validateRange
+    participant E as AudioEngine
+    U->>C: onRangeSelected(range)
+    C->>D: validateRange(range)
+    alt invalid
+        C->>U: showMessage — rangeReversed / rangeTooShort
+        Note over C: alte Einstellung bleibt wirksam (REQ-031 AC3)
+    else valid und neu
+        C->>C: range neu setzen; falls Spiel aktiv: reduceGameState(gameEnded)
+        C->>U: renderKeyboard sofort (REQ-032 AC1)
+        C->>E: stopPlayback
+        C->>E: prepareRange(range) — asynchron
+        E-->>C: RangePreparation mit failedNotes
+        C->>C: playableNotes = enumerateRange(range) ohne failedNotes
+        opt startPending
+            C->>C: reduceGameState(gameStarted mit notePool = playableNotes)
+            C->>E: playNotes([targetNote])
+        end
+    end
+```
+
+- **Defekter Ton (`onNoteError`):** Ton aus `playableNotes` entfernen,
+  Taste sperren (Klasse, Druck → Meldung), Meldung; wenn der Ton der
+  **aktuelle Zielton** ist und ein Spiel läuft → `gameEnded` + Meldung
+  `gameAbortedTargetUnavailable`; Zähler bleiben (wahrheitsgetreu, kein REQ
+  verlangt Reset).
+- **Beschriftung umschalten (REQ-063):** `labelsVisible` toggeln,
+  `renderKeyboard`; nicht persistiert (REQ-056 AC2).
+
+---
+
+## 8. Konkurrenz, Abbruch, Stale-Results (Ordering, Cancellation)
+
+Eingabe-Ereignisse werden **synchron in Ankunftsreihenfolge** verarbeitet;
+es gibt keine Debounces und keine Timer in der Logik (der einzige Timer-Bereich
+ist die samplegenaue Slot-Planung in der Engine).
+
+| Szenario                                                      | Regel                                                                                                                                                                                       |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tastendruck während laufender Einzelwiedergabe (freies Spiel) | **Ablöse:** laufender Ton sofort (~15 ms Fade) gestoppt, neuer Ton sofort (REQ-022 AC1/AC2)                                                                                                 |
+| Tastendruck während laufender Vergleichssequenz               | **Versuch** (REQ-041 AC1, AA-2): Sequenz sofort abgebrochen; neue Sequenz `[target, neuer Tastenton]` startet sofort; `SEQUENCE_GAP_SECONDS` gilt nur innerhalb der Sequenz                 |
+| Spielstart-Button während Wiedergabe/Runde                    | Neues Spiel: `gameStarted`; `playNotes([targetNote])` löst Ablöse aus; Zähler-Zurücksetzen im selben Übergang (REQ-047 AC2)                                                                 |
+| Tonumfang-Wechsel während Runde                               | `gameEnded` → `idle`; Vorbereitung; danach `gameStarted` (neues Spiel, A-11/REQ-032 AC2); alte Wiedergabe gestoppt; Übergangszeitraum = freies Spiel                                        |
+| Tonumfang-Wechsel während Wiedergabe                          | `stopPlayback()`; altes Spiel ggf. beendet (Zeile oben)                                                                                                                                     |
+| Mehrfach-Spielstart während Vorbereitung                      | `startPending` merkt **einen** ausstehenden Start; erneuter Druck ist No-op                                                                                                                 |
+| Tastendruck während Vorbereitung                              | sofort verarbeitet (freies Spiel; undekodierter Ton spielt „play-when-ready“, §6.2)                                                                                                         |
+| Tonumfang-Wechsel während laufender Vorbereitung              | **Stale-Schutz:** der Kern führt eine monoton steigende `preparationRunId`; ein Resolve mit alter Nummer wird verworfen — nur die letzte Vorbereitung gilt; neuer Auftrag ersetzt den alten |
+| Auftrag während gehaltener Kette (Dekodier-Warteschlange)     | gehaltene Kette wird verworfen, neuer Auftrag übernimmt; laufende Dekodierung füllt nur den Cache                                                                                           |
+| Zielton-Ziehung bei notePool-Größe 2                          | Folgeton deterministisch der andere Ton (REQ-044 AC2, konsistent REQ-031 AC2)                                                                                                               |
+
+Begründung der Übergangsphase (DD-6): Ein sofortiger Neustart vor
+Vorbereitungsabschluss würde Zieltöne aus einem Bereich ziehen können, dessen
+Verfügbarkeit unbekannt ist; eine Eingabesperre in der Übergangsphase würde
+REQ-041 AC1 widersprechen („jeder Tastendruck während einer offenen Runde ist
+ein Versuch“). Freies Spiel in der Übergangsphase ist die einzige Regel, die
+beides verletztungsfrei verbindet.
+
+---
+
+## 9. UI-Struktur
+
+### 9.1 DOM-Gerüst (`index.html` + `ui/app-view.ts`)
+
+```
+<main id="app">
+  <header id="header">                       ← fest sichtbar (REQ-052 AC1, architecture §9)
+    <h1>Gehörbildung</h1>
+    <div id="counters">Richtig erkannt: <output> · Insgesamt: <output> · Quote: <output></div>
+    <div id="feedback" role="status" aria-live="polite"></div>   ← Getroffen!/Verfehlt/leer
+    <div id="controls">
+      Tonumfang: [Unter <select>] – [Oben <select>]              ← Optionen = Manifest-Töne (AA-1)
+      <button id="game-start">Spiel starten | Neues Spiel</button> ← Label abgeleitet aus Spielzustand
+      <label><input type="checkbox"> Notennamen zeigen</label>     ← REQ-063 (Kann), Anzeigezustand
+    </div>
+  </header>
+  <div id="messages" role="alert"></div>     ← NFR-007; Meldung bleibt bis zur nächsten (kein Timer)
+  <div id="keyboard-area">                   ← overflow-x: auto (REQ-061 AC2)
+    <ol id="keyboard" aria-label="Klaviatur"> … Tasten … </ol>
+  </div>
+</main>
+```
+
+Button-Label und Anzeigetexte sind deutsche UI-Strings aus `ui/texts.ts`
+(REQ-060); die DOM-IDs/Klassen sind Code und englisch.
+
+### 9.2 Klaviatur-DOM (`ui/keyboard-view.ts`)
+
+- **Weiße Tasten:** Flex-Kinder in natürlicher Reihenfolge; **schwarze Tasten**
+  absolut positioniert: Position der Schwarztaste hinter weißer Taste k
+  (0-basiert) = `(k+1) × weißBreite − schwarzBreite / 2`, Breite
+  ≈ 62 % der Weißen, Höhe ≈ 60 %.
+- **Mindestbreite/NFR-004:** weiße Taste ≥ 44 px; der Tastatur-Container ist
+  `max(100 %, anzahlWeiße × 44 px)` breit; bei weniger Tasten wachsen die
+  Tasten bis zur verfügbaren Breite (REQ-012 AC2), bei mehr wird horizontal
+  gescrollt statt verkleinert (REQ-061 AC2). Hoch-/Querformat funktioniert
+  über das Kopfzeile-plus-Scrollbereich-Layout (REQ-061 AC3, OF-10).
+- **Taste** = `<button type="button" class="key white|black" data-note="Fis3">`
+  mit Beschriftungs-`<span>`; Beschriftung = Notenname (deutsch, A-3 —
+  fachlicher Datenwert), Oktavzahl zusätzlich auf C-Tasten (Orientierung;
+  widerspricht REQ-040 AC2 nicht, da gleichmäßig); Standard sichtbar
+  (REQ-062, Soll), Toggle ohne Persistierung (REQ-063, REQ-056 AC2).
+- **Nicht verfügbare Töne:** Klasse `unavailable` (optisch reduziert) —
+  bewusst **nicht** `disabled`: der Druck soll die Meldung zeigen (REQ-020
+  AC2, kein stummer Tastendruck).
+- **Keine Zielton-Hervorhebung** (REQ-040 AC2): keine Logik, keine Klasse —
+  strukturell ausgeschlossen; alle Tasten gleichmäßig beschriftet (REQ-062
+  AC2).
+- **Neuaufbau** nur bei Tonumfang-/Beschriftung-/Verfügbarkeitsänderung
+  (`renderKeyboard`); ein Neuaufbau pro Ereignis würde Pointer-Capture
+  während einer Geste zerstören.
+
+### 9.3 Eingabe (REQ-013)
+
+- **Event-Delegation** am Tastatur-Container: `pointerdown` (nur primäre
+  Taste/Finger/Stift) → `closest('[data-note]')` → `onKeyPress`.
+- **Kein** `click`-Listener ⇒ kein Doppel-Feuer aus Touch+Click (REQ-013 AC2);
+  `pointerdown` feuert genau einmal pro Kontakt ⇒ **kein Auto-Repeat** bei
+  gehaltenem Finger (REQ-013 AC2).
+- **`touch-action: pan-x`** auf Tasten und Bereich: horizontales Ziehen scrollt
+  den Bereich, Antippen spielt. Bekannter Trade-off (dokumentiert): beginnt
+  eine Scroll-Geste auf einer Taste, ist der anfängliche `pointerdown` bereits
+  ausgelöst (Ton bzw. Versuch). Alternativen verworfen: Auslösen bei
+  `pointerup` nach Bewegungsprüfung (spürbare Latenz, NFR-002-Gefühl);
+  separater Scroll-Streifen (zusätzliche UI, unüblich). Scrollen ist nur bei
+  sehr großen Umfängen nötig — seltener Fall.
+- Physische Tastatur: out of scope (OF-A-5).
+
+### 9.4 Anzeigen
+
+- **Zähler/Quote (REQ-052/053):** `textContent`-Updates der drei Ausgaben;
+  Quote `x %` oder `—` (Neutral-Element bei 0). Updates unmittelbar nach
+  Bewertung (REQ-052 AC2 — render nach jedem Ereignis).
+- **Feedback (REQ-043 AC3, OF-4):** rein visuell, deutsch (Strings aus
+  `ui/texts.ts`): „Getroffen!“ / „Verfehlt – noch einmal versuchen“ / leer;
+  Zustandsattribut (DD-4), kein akustisches Signal, kein Timer.
+- **Meldungen (NFR-007):** zentral in `ui/texts.ts`, Deutsch, mit Ursache
+  (Beispiele: „Untergrenze liegt über der Obergrenze …“, „Der Ton Fis3 kann
+  nicht abgespielt werden (Datei fehlt oder ist beschädigt).“).
+- **Spielstart-Button (REQ-047):** „Spiel starten“ im `idle`-Zustand,
+  „Neues Spiel“ während Runde; Druck während Vorbereitung ist No-op
+  (`startPending`).
+
+---
+
+## 10. DESIGN-DECISIONS (mit Alternativen und Trade-offs)
+
+### DD-1 — OF-A-2: Pausenlänge/Abstandsgestaltung = 0,4 s, Slot-Modell mit Ausblenden
+
+**Entscheidung:** `SEQUENCE_GAP_SECONDS = 0.4` s zwischen aufeinanderfolgenden
+Tönen einer Sequenz; jeder Ton wird beim Beginn des nächsten mit
+`SLOT_FADE_SECONDS ≈ 0.04` (40 ms) Fade-out ausgetaktet („Slot“). Ein
+Konstantenort, ein Verhalten.
+
+- **Alternativen:** (a) 0,3 s — schneller, aber Risiko des Verschmelzens mit
+  der Ausklangphase der Aufnahme; (b) 0,5 s — träger bei langen Retry-Ketten
+  (mehrfach pro Runde); (c) Töne in natürlicher Dateilänge mit festem
+  Start-zu-Start-Abstand — Tempo hängt von (noch unbekannten, OF-R2-1)
+  Dateilängen ab und verletzt REQ-022 AC3 streng (Ausklang überlappt den
+  nächsten Anschlag).
+- **Begründung:** Mitte der Architektur-Empfehlung (0,3–0,5 s); exakt über
+  `AudioContext`-Zeit planbar; strikt überlappungsfrei unabhängig von den
+  Dateien; die Ablöse im freien Spiel bleibt von der Konstante unberührt
+  (sofort).
+- **Trade-off:** Bei sehr kurzen Aufnahmen entsteht eine rhythmische
+  „Staccato“-Wirkung; akzeptabel für Vergleichszwecke, mit einer Konstante
+  jederzeit feinjustierbar.
+
+### DD-2 — OF-A-4: Lazy-Dekodierungs-Schwellwert = 24 Töne (2 Oktaven)
+
+**Entscheidung:** `LAZY_DECODE_THRESHOLD = 24`. Bereiche ≤ 24 Töne: Voll-Vor-
+Dekodierung bei Sitzungsstart/Bereichswechsel. Bereiche > 24: Dekodierung bei
+Bedarf pro Ton + sequenzielle Hintergrund-Serie des Rests; dekodierte Puffer
+bleiben zwischengespeichert, **kein Eviction**.
+
+- **Begründung:** dekodierte PCM ≈ 0,5–0,7 MB je Ton (Float32, 1,5–2,5 s
+  Aufnahme) → 24 Töne ≈ 12–17 MB (auf Mobilgeräten unkritisch), 88 Töne
+  (Gesamtklaviatur) ≈ 45–62 MB (kritisch). Der Standardbereich (13 Töne) liegt
+  weit darunter — er verhält sich identisch zu Voll-Preload (einfachster Fall
+  zuerst, architecture E8).
+- **Alternativen:** (a) 13 — Lazy greift schon bei 1–2-Oktav-Alltagsbereichen;
+  erste Drucks-Latenz für gewöhnliche Nutzung unverhältnismäßig; (b) 36/48 —
+  mehr Startspeicher/-arbeit, bevor Lazy greift, ohne konkreten Nutzen, da der
+  reale Gesamtbereich offen ist (OF-A-3).
+- **Trade-offs:** über dem Schwellwert kann der erste Druck eines Tons
+  ~100–300 ms Latenz haben (NFR-002 gilt pro Ton erst nach „Aufwärmen“); die
+  aufsteigende Hintergrund-Serie mildert dies im üblichen Tief-nach-hoch-Spiel.
+  Kein Eviction hält das Design einfach; der Bestand ist durch das Manifest
+  begrenzt — falls Messungen Probleme zeigen, ist ein LRU eine isolierte
+  Erweiterung (explizit **nicht** v1).
+
+### DD-3 — Freies Spiel läuft durch die Spiel-Maschine (`idle` + `attempt`)
+
+Konkretisierung von architecture.md §5 S1. **Verworfene Alternative:** der
+Kern spielt freie Töne direkt an die Engine (zwei Quellen der Wiedergabe-
+Politik). **Begründung:** alle Wiedergabe-Entscheidungen an einem Ort (E7),
+Kern bleibt reiner Executor, freies Spiel ist einheitlich testbar.
+
+### DD-4 — Feedback ist Zustandsattribut, kein UI-Effekt
+
+Architecture.md §3 nennt konzeptionell den Effekt „zeige Feedback Z“; konkret
+ist `feedback` Attribut des Spielzustands (§4.4) und das Rendering rein
+abgeleitet. **Verworfene Alternative:** Display-State im Kern + Effekt
+(doppelte Zustandsführung, Timer-Gefahr). **Begründung:** ein Owner, keine
+Timer, REQ-043 AC3 erfüllt.
+
+### DD-5 — Ein Wiedergabe-Auftragstyp (`playNotes`) statt Einzelton + Sequenz
+
+**Begründung:** ein Kündigungs-/Warteschlangenpfad; der korrekte Versuch ist
+**eine** Sequenz `[target, attempt, next]` (architecture.md §6) und darf vom
+Nachfolge-Zielton nicht als neuer, abbrechender Auftrag getrennt werden.
+Missbrauchssicher: die Reihenfolge ist Teil des Auftrags.
+
+### DD-6 — Neues Spiel nach Tonumfang-Wechsel beginnt nach der Bereichsvorbereitung
+
+Übergangsphase (~0,3 s Vollmodus) = freies Spiel; Zähler-Zurücksetzen ist an
+den `gameStarted`-Übergang gebunden (ein Owner, konsistent mit REQ-047
+AC2). **Verworfene Alternativen:** sofortiger Neustart (Zielton könnte
+dekodier-defekt sein) oder Eingabesperre in der Übergangsphase (widerspricht
+REQ-041 AC1). Im Lazy-Modus ist die Übergangsphase vernachlässigbar klein.
+
+### DD-7 — Spielbare Töne als explizite Kern-Liste (`playableNotes`)
+
+Die Maschine erhält den Zielton-Vorrat als Wert im Ereignis (`notePool`) und
+bleibt frei von Datei-/Verfügbarkeitswissen (Domäne rein).
+`playableNotes.length ≥ 2` ist Kern-Guard vor jedem Start (Spiegel von
+REQ-031 AC2/REQ-044). Die Auswahllisten der UI kommen aus
+`NoteCatalog.availableNotes()` (AA-1, REQ-030 AC3).
+
+### DD-8 — English identifiers, German UI strings, German note names as domain data _(revidiert in v0.2)_
+
+**Entscheidung (v0.2, Nutzeranforderung 2026-10-31):** Alle Code-Identifikatoren
+(Module, Typen, Funktionen, Variablen, Konstanten, Dateinamen, DOM-IDs/Klassen)
+sind **englisch** und beschreiben den Zweck; Dateinamen kebab-case. Deutsch
+bleibt bewusst auf drei Rollen beschränkt: (a) **UI-Strings/Meldungen** als
+zentrale, getrennte Konstanten in `ui/texts.ts` (i18n-artig — REQ-060: die
+UI-Sprache bleibt Deutsch), (b) **fachliche Datenwerte** — deutsche
+Notennamen (`C`, `Cis`, …, `H`) und MP3-Dateinamen nach Konvention REQ-021
+sind Domänen-_Daten_, kein Code, (c) die Prosa der Dokumente.
+
+**Revision gegenüber v0.1:** v0.1 hatte deutsche Identifikatoren ohne Umlaute
+gewählt (Ubiquitous Language, 1:1-Traceability REQ ↔ Code). Der Nutzer hat die
+englische Code-Sprache verbindlich vorgegeben; die Revision ist rein benennend
+(kein Verhaltensunterschied). Die Traceability bleibt erhalten: die
+Traceability-Tabelle (§13) und die Prosa nennen die Fachbegriffe der
+Requirements, die Domänen-Datenwerte bleiben deutsch. **Verworfene
+Alternative:** deutsche Identifikatoren (v0.1-Stand) — widerspricht der
+Nutzeranforderung.
+
+### DD-9 — MP3s unter `public/assets/`, Build-Zeit-Manifest mit Konventionsprüfung
+
+Stabile URLs (`/assets/Fis3.mp3`), Service-Worker-Precache (D2/E6), kein
+Hash-Import für Binärdaten. Das Build-Skript
+(`scripts/generate-note-manifest.mjs`) prüft Namenskonvention und
+Doppelbelegung (stützt OF-R2-1, NFR-006). **Alternative (import-basierte
+hashed URLs) verworfen:** Manifest-/SW-Komplexität ohne Nutzen.
+
+---
+
+## 11. Fehler- und Randfälle
+
+| #   | Fall                                            | Verhalten                                                                                                                                                                                                                                                                                            |
+| --- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **Fehlende MP3 (Build-Zeit)**                   | Datei fehlt ⇒ Ton existiert nicht im Manifest ⇒ nie wählbar, nie spielbar (REQ-020 AC2, REQ-030 AC3, AA-1). Build-Prüfung stützt OF-R2-1.                                                                                                                                                            |
+| 2   | **Defekte MP3 (Laufzeit-Dekodierfehler)**       | Vollmodus: `failedNotes` in `RangePreparation`; Lazy-Modus: `onNoteError`. Folgen: Meldung (NFR-007), Taste gesperrt (Druck → Meldung, kein Stummspiel), Ausschluss aus `playableNotes`. Defekter **Zielton** ⇒ Spielabbruch (`gameEnded`) + Meldung `gameAbortedTargetUnavailable`; Zähler bleiben. |
+| 3   | **1-Ton-Umfang**                                | `validateRange` → `tooShort` (REQ-031 AC2, Begründung REQ-044 AC2); alte Einstellung bleibt wirksam (AC3). Degeneriert (Bereich formal ok, aber < 2 spielbare Töne): Kern-Guard verhindert Start mit Meldung `tooFewPlayableNotes`.                                                                  |
+| 4   | **Doppelklick / Re-Press**                      | `pointerdown` je Kontakt genau einmal (REQ-013 AC2); schnelles erneutes Drücken = Ablöse + Neustart der Wiedergabe (REQ-022 AC1), im Spiel = neuer Versuch (REQ-041 AC1).                                                                                                                            |
+| 5   | **Mehrfinger / „Akkord“**                       | Jeder Kontakt eigener `pointerdown`; die Ablöse sorgt dafür, dass nur der zuletzt gedrückte Ton hörbar bleibt (REQ-022 AC3).                                                                                                                                                                         |
+| 6   | **Tab-Wechsel / AudioContext-Unterbrechung**    | Kontext-Zeit friert bei `suspended`; geplante Slots bleiben relativ gültig; bei Rückkehr best-effort `resume()`, sonst stellt der nächste Nutzergeste-Handler (`unlock()`) wieder her; iOS-`interrupted` analog (§6.4).                                                                              |
+| 7   | **Spielstart vor abgeschlossener Vorbereitung** | `startPending` — kein verlorener Klick, Start feuert nach Vorbereitung (§7 S4/S2).                                                                                                                                                                                                                   |
+| 8   | **Tonumfang-Wechsel während Vorbereitung**      | Stale-Schutz über `preparationRunId` (§8); alter Resolve verworfen.                                                                                                                                                                                                                                  |
+| 9   | **Scroll-Geste beginnt auf einer Taste**        | Der anfängliche `touch-action: pan-x`-Trade-off: einmaliger Ton/Versuch; dokumentiert in §9.3.                                                                                                                                                                                                       |
+
+---
+
+## 12. Teststrategie
+
+### 12.1 Einheitstests (Vitest, DOM- und Audio-frei) — falsifizieren das Kern-Design
+
+- **music/note:** MIDI-Abbildung (C4=60, F3=53, H4=71), genau 12 Namen,
+  Ordnung, enharmonische Namen existieren nicht.
+- **music/pitch-range:** F3–F4 = 13 Töne inkl. Grenztönen; F4–F3 →
+  `lowerAboveUpper`; F3–F3 → `tooShort`; `DEFAULT_RANGE` = F3–F4.
+- **game/game-machine:** jede Zeile der Übergangstabelle (§4.5) als Test mit
+  fest injiziertem Zufall; Kern-Assertions: Erstversuch-Regel (A-10 —
+  `retry`-Treffer erzeugt **kein** `roundCorrect`), Feedback-Attribute,
+  Folgeton ≠ vorheriger (bei notePool-Größe 2 deterministisch),
+  Effekt-Reihenfolge (z. B. `roundCorrect` vor `roundStarted`).
+- **counters:** Ereignisströme; Invariante `correct ≤ total` an jedem
+  Zwischenschritt; Fehlversuch ändert nichts; Quote `null` bei 0.
+- **core (AppCore mit `FakeAudioEngine` + `FakeAppView`):** Flüsse S1–S5,
+  Ablöse-Aufruf-Sequenzen, `startPending`, Stale-Vorbereitung, defekter
+  Zielton-Abbruch, Meldungsschlüssel (inkl. REQ-031-Gründe), `noteUnavailable`.
+
+**Fakes:** `FakeAudioEngine` zeichnet `playNotes`/`stopPlayback`/`unlock`-
+Aufrufe auf; `FakeAppView` zeichnet render-/`showMessage`-Aufrufe auf.
+Beide leben in `tests/` — die Verträge dazu stehen in `core/types.ts`.
+
+### 12.2 E2E (Playwright, kurze Fahrten)
+
+Test-Modus-Hook: `?test=1` nur in DEV/Preview-Builds (`import.meta.env.DEV`)
+aktiv — setzt einen seeded Zufall (deterministische Zieltonfolge) und ersetzt
+die Audio-Engine durch den Fake (audiofreie Assertions, architecture.md §10);
+das Produktions-Bundle bleibt unverändert.
+
+Kurzfahrten (Chromium):
+
+1. Laden: 13 Tasten für F3–F4 (8 weiß + 5 schwarz), Zähler 0/0, Beschriftung
+   sichtbar (REQ-010/035/062).
+2. Spielstart: Zähler 0/1; falscher Druck → Feedback „Verfehlt“, Zähler 0/1;
+   richtiger Druck (Zielton aus Test-Modus bekannt) → Zähler 1/2 (REQ-040…047).
+3. Retry-Kette: erst falsch, dann richtig ⇒ „richtig“ bleibt an den
+   Erstversuch gebunden (A-10/REQ-051).
+4. Tonumfang-Wechsel während Runde: Tastaturzählung ändert sich sofort,
+   Zähler-Reset + erste Runde des neuen Spiels (REQ-032 AC2).
+5. Ungültiger Umfang (F4–F3 bzw. 1 Ton): Meldung, alte Einstellung bleibt
+   (REQ-031 AC1–AC3).
+6. Reload: Zähler 0/0, F3–F4 (REQ-056 AC1, REQ-035 AC1).
+7. Touch-Emulation (Pointer): Antippen spielt; gehaltener Finger kein Repeat
+   (REQ-013); PWA-Smoke: Manifest verlinkt, SW registriert (REQ-002).
+
+### 12.3 Manuelle/gerätebezogene Verifikation (nicht automatisierbar)
+
+- NFR-002-Latenz im Vollmodus auf durchschnittlichen Endgeräten (Desktop +
+  Android/iOS), Unlock-Verhalten nach Frischladen, Scroll-Ergonomie (NFR-004)
+  im Landscape. Vorbehalt OF-A-6: zeigen sich Latenz-/Stabilitätsprobleme, ist
+  Howler.js hinter der `AudioEngine`-Schnittstelle der definierte Rückfall.
+
+### 12.4 Verifikationsplan (schmale Befehle, die das Design falsifizieren)
+
+| Befehl          | Falsifiziert                                                                                                                                                                   |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `npm run build` | tsc (strict) + Vite-Build inkl. Manifest-Erzeugung; schlägt fehl bei Konventions-/Doppelbelegungsverstößen der MP3-Namen (OF-R2-1-Bestätigung, sobald reale Dateien vorliegen) |
+| `npm run test`  | Vitest-Einheitstests — Übergangstabelle, Erstversuch-Regel, Zählregeln, Validierung, Kern-Flüsse mit Fakes                                                                     |
+| `npm run e2e`   | Playwright-Kurzfahrten — S1–S4, Session-Reset, Pointer-Verhalten                                                                                                               |
+
+---
+
+## 13. Traceability — Anforderungen ↔ Design
+
+| Anforderung                                          | Design-Verortung                                                                       |
+| ---------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| REQ-001 (Browser)                                    | §3 Struktur/Einstieg, §12 (E2E)                                                        |
+| REQ-002 (PWA, Soll)                                  | §3.3 (PWA-Registrierung), DD-9; Details in architecture.md §8/D2                       |
+| REQ-010 (Tastatur-Darstellung)                       | §9.2 (Anordnung weiß/schwarz)                                                          |
+| REQ-011 (Tastendruck spielt MP3)                     | §7 S1/S3, §6.2                                                                         |
+| REQ-012 (Tastaturgröße folgt Umfang)                 | §9.2 (Breiten-/Wachstumsregel), §7 S4                                                  |
+| REQ-013 (Maus/Touch, kein Doppel-Feuer)              | §9.3 (Pointer Events, `touch-action`)                                                  |
+| REQ-020 (MP3 je Ton; fehlende gemeldet)              | §4.3 (Manifest), §6.1 (`failedNotes`, `onNoteError`), §11 (1–2)                        |
+| REQ-021 (Zuordnung Datei ↔ Ton)                      | §4.3 (einziger Konventions-Kenner: NoteCatalog + Build-Skript)                         |
+| REQ-022 (Ablöse, keine Überlagerung)                 | §6.2 (Ablöse + Slots), §8, DD-1/DD-5                                                   |
+| REQ-030 (Tonumfang einstellbar)                      | §4.2, §7 S4 (Auswahl = Manifest-Töne, AA-1)                                            |
+| REQ-031 (Validierung)                                | §4.2 (`validateRange`), §7 S4, §11 (3)                                                 |
+| REQ-032 (sofortige Anpassung; Wechsel → neues Spiel) | §7 S4 (2./3. Schritt), §8, DD-6                                                        |
+| REQ-033 (Zufallsbereich des Spiels)                  | §4.4 (`notePool` = Bereich ∩ verfügbar, gleichverteilt)                                |
+| REQ-035 (Standard F3–F4)                             | §4.2 (`DEFAULT_RANGE`), §7 S5                                                          |
+| REQ-040 (Zufälliger Zielton, keine Hervorhebung)     | §4.5 (gameStarted), §9.2 (strukturell keine Hervorhebung)                              |
+| REQ-041 (Versuche)                                   | §4.5 (`attempt` je Zustand), §8 (auch während Sequenz, AA-2)                           |
+| REQ-042 (Vergleich nacheinander Zielton → Tastenton) | §4.4/§4.5 (`playNotes([target, attempt])`, A-4), §6.2 Slots                            |
+| REQ-043 (Bewertung, Erstversuch-Regel, rein visuell) | §4.4 (Zustandstyp, A-10), §9.4 (Feedback), DD-4                                        |
+| REQ-044 (neue Runde, anderer Zielton)                | §4.4 (Ziehung ≠ vorheriger), §4.5                                                      |
+| REQ-045 (Retry bis richtig)                          | §4.5 (`retry`-Übergänge)                                                               |
+| REQ-047 (Spielstart per Button)                      | §7 S2, §4.5 (`gameStarted`-Effekte), §9.4 (Button-Label)                               |
+| REQ-050/051 (Zähler)                                 | §5 (`advanceCounters`, Ereignis-Regeln), §4.5 (Effekte)                                |
+| REQ-052 (Zähler-Anzeige)                             | §9.1/§9.4 (feste Kopfzeile, unmittelbare Updates)                                      |
+| REQ-053 (Quote, Kann)                                | §5 (`accuracyPercentage`, Neutral-Element)                                             |
+| REQ-056 (Session-only)                               | §5, §7.1 (kein Storage im Code), §12.2 (6)                                             |
+| REQ-060 (Deutsch) / NFR-007 (Meldungen)              | §7.2 (`MessageKey`), §9.4, `ui/texts.ts`                                               |
+| REQ-061 (responsive, Scroll, Landscape)              | §9.1/§9.2 (overflow, Mindestbreite)                                                    |
+| REQ-062/063 (Beschriftung/Toggle)                    | §9.2, §7.3 (`labelsVisible`)                                                           |
+| NFR-001 (Browser-Matrix)                             | §12.2 (Chromium-E2E) + §12.3 (manuell übrige Ziele)                                    |
+| NFR-002 (≤ 200 ms)                                   | §6.2/§6.3 (Vor-Dekodierung, DD-2), §12.3                                               |
+| NFR-003 (Offline, Kann)                              | §4.3/DD-9 (Precache der Assets), architecture.md §8                                    |
+| NFR-004 (Touch-Ergonomie)                            | §9.2 (44 px, Scroll statt Verkleinern), §12.3                                          |
+| NFR-005 (autark zur Laufzeit)                        | §3 (kein Laufzeit-Netzwerk außer statische Assets aus dem Precache), §7 (kein Storage) |
+| NFR-006 (Tondaten erweiterbar)                       | §4.3 (Manifest-Regeneration), DD-9                                                     |
+| NFR-007 (verständliche deutsche Meldungen)           | §7.2, §9.4, §11                                                                        |
+
+---
+
+## 14. Synchronisation der Doku-Trilogie und offene Punkte
+
+- **requirements.md v0.3 bleibt Quelle des erwarteten Verhaltens**; dieses
+  Design erzeugt keine neuen Anforderungen. Alle A-Annahmen (A-2, A-3, A-4,
+  A-10, A-11, A-12) und AA-1…AA-4 aus architecture.md §13.1 sind übernommen;
+  AA-2 ist in §8 präzisiert.
+- **architecture.md v0.4 bleibt unangetastet.** Die DD-3/DD-4/DD-6-Konkreti-
+  sierungen liegen im von architecture.md §15 vorgesehenen Spielraum von
+  design.md; eine optionale Anmerkung in architecture.md (S1-Verlauf über die
+  Maschine, Feedback als Zustand, OF-A-2/OF-A-4 „gelöst in design.md“)
+  kann bei der nächsten Architektur-Anpassung nachgezogen werden.
+- **Künftige Implementierung nutzt englische Identifikatoren** (Nutzeranforderung
+  2026-10-31, DD-8 revidiert): Anforderungen/Architektur benennen Fachbegriffe
+  deutsch („Zielton“, „Tonumfang“, „Zähler“) — die Zuordnung zu Code-Namen
+  (`targetNote`, `PitchRange`, `CounterState` u. a.) leistet dieses Dokument
+  über §4–§7 und die Traceability-Tabelle; die Nachbar-Dokumente selbst sind
+  davon nicht berührt.
+- **Offene Punkte (fortgeführt, nicht blockierend):**
+
+| ID              | Punkt                                                                  | Status im Design                                                                                                                                                     |
+| --------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| OF-R2-1         | MP3-Benennung & deutsche Notennamen anhand realer Dateien verifizieren | Build-Skript prüft Konvention/Doppelbelegung (DD-9); `npm run build` bestätigt sie, sobald Dateien in `public/assets/` liegen; Abweichung ⇒ REQ-021/A-2/A-3 anpassen |
+| OF-A-3          | Gesamtbereich der Tondaten                                             | ergibt sich aus dem Manifest; Design ist davon unabhängig (DD-2-Schwellwert relativ zur Manifestgröße)                                                               |
+| OF-A-6          | Rückfalloption Audio-Library (Howler.js)                               | `AudioEngine`-Schnittstelle hält die Austauschstelle offen; nur bei Gerätetest-Problemen aktivieren (§12.3)                                                          |
+| OF-A-5          | Physische Tastatur                                                     | out of scope (nur Maus/Touch gemäß Scope)                                                                                                                            |
+| OF-A-2 / OF-A-4 | Pausenlänge / Lazy-Schwellwert                                         | **hier entschieden** (DD-1: 0,4 s; DD-2: 24 Töne)                                                                                                                    |
+
+---
+
+## 15. Änderungshistorie
+
+| Version | Datum      | Änderung                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| ------- | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0.1     | 2026-10-31 | Erstfassung (Entwurf — zur Freigabe vorgelegt) auf Basis `doc/requirements.md` v0.3 und `doc/architecture.md` v0.4: Modul-/Dateiaufteilung, Wertetypen (Note/PitchRange/Manifest), Spiel-Zustandsmaschine mit Übergangstabelle und Effekt-/Ereignis-Diskriminanten, Audio-Engine-Vertrag (Ablöse, Slot-Sequenz, Vor-Dekodierung, Unlock, Fehler), Konkurrenz-/Abbruch-/Stale-Regeln, Zählermodell, UI-Struktur, DESIGN-DECISIONS DD-1…DD-9 inkl. OF-A-2 (0,4 s) und OF-A-4 (24 Töne), Fehler-/Randfälle, Teststrategie mit Verifikationsplan, Traceability und Sync-Abschnitt.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| 0.2     | 2026-10-31 | **Nutzeranforderung: englische Code-Identifikatoren + Mermaid-Diagramme.** (1) Alle Code-Identifikatoren (Module, Dateinamen, Typen, Funktionen, Konstanten, DOM-IDs/Klassen) auf Englisch umgestellt — z. B. `reduziereSpielzustand` → `reduceGameState`, `spieleToene` → `playNotes`, `bereichVorbereiten` → `prepareRange`, `spielbareToene` → `playableNotes`, `SEQUENZ_ABSTAND_S` → `SEQUENCE_GAP_SECONDS`, `LAZY_SCHWELLWERF` → `LAZY_DECODE_THRESHOLD`, `TonKatalog` → `NoteCatalog`, `Spielzustand` → `GameState` (`idle`/`firstAttempt`/`retry`), `MeldungsSchluessel` → `MessageKey`, `fuehreZaehlerFort` → `advanceCounters`, `trefferquote` → `accuracyPercentage`, `entsperren` → `unlock`; Datei-/Ordnerstruktur englisch (`core/`, `domain/`, `infrastructure/`, `ui/texts.ts`, `keyboard-view.ts`, `scripts/generate-note-manifest.mjs`, `tests/core/`). (2) DD-8 revidiert: englische Identifikatoren; Deutsch nur noch als UI-Strings (`ui/texts.ts`, i18n-artig), als Domänen-Datenwerte (deutsche Notennamen, REQ-021-Dateinamen) und in der Prosa. (3) Alle Diagramme als GitHub-kompatible Mermaid-Blöcke: Abhängigkeitsdiagramm (flowchart, §3.2), Spiel-Zustandsmaschine (stateDiagram-v2, §4.5), Kern-Ereignisfluss (flowchart, §7.3), Vergleichs-Sequenz mit Ablöse-Abbruch (sequenceDiagram, §6.2), Tonumfang-Wechsel-Datenfluss (sequenceDiagram, §7.3 S4); ASCII-Diagramm §3.2 ersetzt. Keine fachlichen Verhaltensänderungen gegenüber v0.1; requirements.md v0.3 und architecture.md v0.4 unangetastet. |
+| 0.3     | 2026-10-31 | **Nutzeranforderung: Klassen implementieren Interfaces.** Alle vier Verträge aus `core/types.ts` werden durch Klassen implementiert (reine Struktur-Umstellung der zuvor funktionalen Factories, kein Verhaltensunterschied): `WebAudioEngine implements AudioEngine` (infrastructure/audio-engine.ts), `NoteCatalog implements NoteCatalog` (infrastructure/note-catalog.ts), `AppView implements AppView` (ui/app-view.ts) inkl. Teil-View-Klassen `KeyboardView`/`ControlsView`/`StatusView` mit schmalen gleichdateiigen Interfaces, `AppCore implements AppCore` (core/app-core.ts) mit Konstruktor-Injektion (`AppCoreDependencies`) und privatem State. Test-Fakes (`FakeAudioEngine`, `FakeAppView`) deklarieren `implements` explizit. Die Domäne (§4: `reduceGameState`, `validateRange`, `enumerateRange`, `advanceCounters`, Note-Helfer) bleibt bewusst rein funktional — Wertetypen/Reducer sind keine Instanz-Kandidaten (DD-Testbarkeit). §3.1/§3.3/§7.2 aktualisiert. Verifikation unverändert grün (tsc strict, 56/56 Vitest, 11/11 e2e, PWA-Build).                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |

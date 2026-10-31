@@ -1,0 +1,258 @@
+/*
+ * Layout and keyboard styling per design.md §9:
+ * fixed header (counters, controls, feedback, messages) + horizontally
+ * scrollable keyboard area. White keys keep a minimum width of 44 px
+ * (REQ-061 AC2, NFR-004); larger ranges scroll instead of shrinking keys.
+ */
+
+:root {
+  --bg: #101820;
+  --surface: #1a2430;
+  --surface-raised: #223041;
+  --text: #e8edf2;
+  --muted: #9fb0c0;
+  --key-white: #f5f7fa;
+  --key-white-border: #97a2ad;
+  --key-black: #16181c;
+  --accent: #35c48d;
+  --danger: #e2574c;
+  --min-white-key-width: 44px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+}
+
+body {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  color: var(--text);
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  line-height: 1.4;
+}
+
+#app {
+  display: flex;
+  flex-direction: column;
+  min-height: 100dvh;
+}
+
+/* Fixed, always-visible header: counters + controls (REQ-052 AC1). */
+#header {
+  position: sticky;
+  top: 0;
+  z-index: 10;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 18px;
+  padding: 10px 14px;
+  background: var(--surface);
+  box-shadow: 0 2px 10px rgb(0 0 0 / 40%);
+}
+
+#header h1 {
+  margin: 0 6px 0 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+#counters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.counter-item {
+  display: inline-flex;
+  gap: 6px;
+  align-items: baseline;
+}
+
+#counters output {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+#feedback {
+  min-height: 1.2em;
+  font-weight: 600;
+}
+
+#feedback.positive {
+  color: var(--accent);
+}
+
+#feedback.negative {
+  color: var(--danger);
+}
+
+#controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.control-label {
+  color: var(--muted);
+  font-size: 0.9rem;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.range-separator {
+  color: var(--muted);
+}
+
+#controls select {
+  background: var(--surface-raised);
+  color: var(--text);
+  border: 1px solid #3a4a5c;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 0.95rem;
+}
+
+#game-start {
+  background: var(--accent);
+  color: #06251a;
+  border: 0;
+  border-radius: 6px;
+  padding: 8px 16px;
+  font-size: 0.95rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+#game-start:hover {
+  filter: brightness(1.08);
+}
+
+/* User-facing messages; each message stays until the next one (NFR-007). */
+#messages {
+  min-height: 1.5em;
+  padding: 4px 14px;
+  color: var(--danger);
+  font-size: 0.92rem;
+}
+
+/* Horizontally scrollable keyboard area (REQ-061 AC2). */
+#keyboard-area {
+  flex: 1 1 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 18px 12px 26px;
+  touch-action: pan-x;
+}
+
+#keyboard {
+  position: relative;
+  display: flex;
+  height: 100%;
+  min-height: 200px;
+  max-height: 420px;
+  margin: 0;
+  padding: 0 2px;
+  list-style: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+/* White keys: equal share, never below the 44 px minimum. */
+.key.white {
+  position: relative;
+  flex: 1 1 0%;
+  min-width: var(--min-white-key-width);
+  margin: 0 1px;
+  background: var(--key-white);
+  border: 1px solid var(--key-white-border);
+  border-radius: 0 0 6px 6px;
+}
+
+/* Black keys: absolutely positioned between their neighbouring white keys. */
+.key.black {
+  position: absolute;
+  top: 0;
+  height: 60%;
+  margin: 0;
+  background: var(--key-black);
+  border: 1px solid #000;
+  border-radius: 0 0 5px 5px;
+  z-index: 2;
+}
+
+.key-button {
+  display: block;
+  width: 100%;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  touch-action: pan-x;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.key.white:active {
+  background: #d7dee6;
+}
+
+.key-label {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 6px;
+  text-align: center;
+  font-size: 0.72rem;
+  pointer-events: none;
+}
+
+.key.white .key-label {
+  color: #46525e;
+}
+
+.key.black .key-label {
+  bottom: 5px;
+  color: #b9c2cb;
+  font-size: 0.62rem;
+}
+
+#keyboard.hide-labels .key-label {
+  display: none;
+}
+
+/* Unavailable notes stay tappable so the press can show a message (REQ-020 AC2). */
+.key.unavailable {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+@media (max-width: 520px) {
+  #header {
+    gap: 6px 12px;
+    padding: 8px 10px;
+  }
+
+  #controls {
+    margin-left: 0;
+  }
+}

@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#101820" />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+    <title>Gehörbildung</title>
+  </head>
+  <body>
+    <main id="app">
+      <header id="header">
+        <h1></h1>
+        <div id="counters">
+          <span class="counter-item"
+            ><span class="counter-label" id="correct-counter-label"></span>
+            <output id="correct-counter">0</output></span
+          >
+          <span class="counter-item"
+            ><span class="counter-label" id="total-counter-label"></span>
+            <output id="total-counter">0</output></span
+          >
+          <span class="counter-item"
+            ><span class="counter-label" id="accuracy-label"></span>
+            <output id="accuracy">—</output></span
+          >
+        </div>
+        <div id="feedback" role="status" aria-live="polite"></div>
+        <div id="controls">
+          <span id="range-label" class="control-label"></span>
+          <select id="range-lower-select"></select>
+          <span id="range-separator" class="range-separator"></span>
+          <select id="range-upper-select"></select>
+          <button id="game-start" type="button"></button>
+          <label id="labels-toggle-label" class="control-label"
+            ><input type="checkbox" id="labels-toggle" checked />
+            <span id="labels-toggle-text"></span
+          ></label>
+        </div>
+      </header>
+      <div id="messages" role="alert"></div>
+      <div id="keyboard-area">
+        <ol id="keyboard"></ol>
+      </div>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

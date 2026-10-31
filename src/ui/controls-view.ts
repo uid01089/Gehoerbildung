@@ -1,0 +1,104 @@
+import type { SessionState } from '../core/types';
+import { formatNote, type Note } from '../domain/music/note';
+import type { PitchRange } from '../domain/music/pitch-range';
+import {
+  labelsToggleLabel,
+  lowerBoundAriaLabel,
+  newGameLabel,
+  rangeControlLabel,
+  rangeSeparator,
+  startGameLabel,
+  upperBoundAriaLabel,
+} from './texts';
+
+/** Render contract of the controls partial view (range, start, labels toggle). */
+export interface ControlsViewContract {
+  render(session: SessionState): void;
+}
+
+export interface ControlsViewDependencies {
+  readonly rangeLabelElement: HTMLElement;
+  readonly lowerSelectElement: HTMLSelectElement;
+  readonly separatorElement: HTMLElement;
+  readonly upperSelectElement: HTMLSelectElement;
+  readonly startButtonElement: HTMLButtonElement;
+  readonly labelsToggleElement: HTMLInputElement;
+  readonly labelsToggleTextElement: HTMLElement;
+  /** Selection options come from the note catalog (AA-1, REQ-030 AC3). */
+  readonly availableNotes: readonly Note[];
+  /** Late-bound handlers; read at event time by the composition root (§3.3). */
+  readonly handlers: {
+    onGameStart(): void;
+    onRangeSelected(range: PitchRange): void;
+    onLabelsToggled(): void;
+  };
+}
+
+/**
+ * Renders the control area (design.md §9.1): the two range selects (one option
+ * per manifest tone), the start button (label derived from the game state) and
+ * the label-visibility toggle. After an invalid selection `render` re-syncs
+ * both selects back to the still-active range (REQ-031 AC3).
+ */
+export class ControlsView implements ControlsViewContract {
+  private readonly lowerSelectElement: HTMLSelectElement;
+  private readonly upperSelectElement: HTMLSelectElement;
+  private readonly startButtonElement: HTMLButtonElement;
+  private readonly labelsToggleElement: HTMLInputElement;
+  private readonly handlers: ControlsViewDependencies['handlers'];
+  private readonly noteByValue = new Map<string, Note>();
+
+  /** @param dependencies control elements, catalog notes and late-bound handlers */
+  constructor(dependencies: ControlsViewDependencies) {
+    this.lowerSelectElement = dependencies.lowerSelectElement;
+    this.upperSelectElement = dependencies.upperSelectElement;
+    this.startButtonElement = dependencies.startButtonElement;
+    this.labelsToggleElement = dependencies.labelsToggleElement;
+    this.handlers = dependencies.handlers;
+    dependencies.rangeLabelElement.textContent = rangeControlLabel;
+    dependencies.separatorElement.textContent = rangeSeparator;
+    dependencies.labelsToggleTextElement.textContent = labelsToggleLabel;
+    this.lowerSelectElement.setAttribute('aria-label', lowerBoundAriaLabel);
+    this.upperSelectElement.setAttribute('aria-label', upperBoundAriaLabel);
+    for (const note of dependencies.availableNotes) {
+      const value = formatNote(note);
+      this.noteByValue.set(value, note);
+      const lowerOption = document.createElement('option');
+      lowerOption.value = value;
+      lowerOption.textContent = value;
+      this.lowerSelectElement.appendChild(lowerOption);
+      this.upperSelectElement.appendChild(lowerOption.cloneNode(true));
+    }
+    this.lowerSelectElement.addEventListener('change', () => this.emitRangeSelection());
+    this.upperSelectElement.addEventListener('change', () => this.emitRangeSelection());
+    this.startButtonElement.addEventListener('click', () => {
+      this.handlers.onGameStart();
+    });
+    this.labelsToggleElement.addEventListener('change', () => {
+      this.handlers.onLabelsToggled();
+    });
+  }
+
+  render(session: SessionState): void {
+    const lowestValue = formatNote(session.range.lowestNote);
+    const highestValue = formatNote(session.range.highestNote);
+    if (this.lowerSelectElement.value !== lowestValue) {
+      this.lowerSelectElement.value = lowestValue;
+    }
+    if (this.upperSelectElement.value !== highestValue) {
+      this.upperSelectElement.value = highestValue;
+    }
+    this.startButtonElement.textContent =
+      session.game.phase === 'idle' ? startGameLabel : newGameLabel;
+    this.labelsToggleElement.checked = session.labelsVisible;
+  }
+
+  private emitRangeSelection(): void {
+    const lowestNote = this.noteByValue.get(this.lowerSelectElement.value);
+    const highestNote = this.noteByValue.get(this.upperSelectElement.value);
+    if (!lowestNote || !highestNote) {
+      return; // options not populated yet
+    }
+    this.handlers.onRangeSelected({ lowestNote, highestNote });
+  }
+}

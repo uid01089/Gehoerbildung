@@ -1,0 +1,231 @@
+import { expect, test, type Page } from '@playwright/test';
+
+/*
+ * E2E short runs per design.md §12.2, executed against the DEV server with
+ * the test-mode hook (`?test=1`): a silent fake audio engine records every
+ * playback order on `window.__earTrainingTestAdapter.playedOrders` (canonical
+ * note strings, e.g. "Fis3") so flows are asserted audio-free and the target
+ * note is known deterministically.
+ */
+
+interface EarTrainingTestAdapter {
+  playedOrders: string[][];
+}
+
+const APP_URL = '/?test=1';
+const FEEDBACK_CORRECT = 'Getroffen!';
+const FEEDBACK_MISSED = 'Verfehlt – noch einmal versuchen';
+
+async function readAdapter(page: Page): Promise<EarTrainingTestAdapter> {
+  return page.evaluate(
+    () =>
+      (window as unknown as { __earTrainingTestAdapter?: EarTrainingTestAdapter })
+        .__earTrainingTestAdapter ?? { playedOrders: [] },
+  );
+}
+
+async function playedOrders(page: Page): Promise<string[][]> {
+  return (await readAdapter(page)).playedOrders;
+}
+
+async function lastOrder(page: Page): Promise<string[]> {
+  const orders = await playedOrders(page);
+  return orders[orders.length - 1] ?? [];
+}
+
+/** Reads the target note of the latest started round (first tone of the order). */
+async function lastTarget(page: Page): Promise<string> {
+  const order = await lastOrder(page);
+  if (order.length === 0) {
+    throw new Error('No playback order recorded — did the game start?');
+  }
+  return order[0];
+}
+
+/** Picks any rendered key whose note differs from the given one. */
+async function otherNote(page: Page, notThis: string): Promise<string> {
+  const notes = await page
+    .locator('#keyboard [data-note]')
+    .evaluateAll((buttons) => buttons.map((button) => button.getAttribute('data-note') ?? ''));
+  const candidate = notes.find((note) => note !== notThis);
+  if (!candidate) {
+    throw new Error('No alternative note found');
+  }
+  return candidate;
+}
+
+async function startGame(page: Page): Promise<string> {
+  await page.click('#game-start');
+  return lastTarget(page);
+}
+
+test.describe('keyboard rendering (REQ-010/012, REQ-062/063)', () => {
+  test('renders 13 keys (8 white, 5 black) for F3–F4 with visible labels', async ({ page }) => {
+    await page.goto(APP_URL);
+    await expect(page.locator('#keyboard [data-note]')).toHaveCount(13);
+    await expect(page.locator('#keyboard .key.white')).toHaveCount(8);
+    await expect(page.locator('#keyboard .key.black')).toHaveCount(5);
+    await expect(page.locator('[data-note="C4"] .key-label')).toHaveText('C4');
+    await expect(page.locator('[data-note="Fis3"] .key-label')).toHaveText('Fis');
+  });
+
+  test('the label toggle hides and shows the key labels without persistence', async ({ page }) => {
+    await page.goto(APP_URL);
+    await page.locator('#labels-toggle').uncheck();
+    await expect(page.locator('#keyboard')).toHaveClass(/hide-labels/);
+    await expect(page.locator('[data-note="C4"] .key-label')).toBeHidden();
+    await page.locator('#labels-toggle').check();
+    await expect(page.locator('[data-note="C4"] .key-label')).toBeVisible();
+  });
+});
+
+test.describe('game flow (REQ-040..047, A-10)', () => {
+  test('start shows 0/1; wrong press keeps 0/1; correct retry reaches 0/2 (A-10)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page);
+    await expect(page.locator('#correct-counter')).toHaveText('0');
+    await expect(page.locator('#total-counter')).toHaveText('1');
+    const wrong = await otherNote(page, target);
+    await page.click(`[data-note="${wrong}"]`);
+    await expect(page.locator('#feedback')).toHaveText(FEEDBACK_MISSED);
+    await expect(page.locator('#correct-counter')).toHaveText('0');
+    await expect(page.locator('#total-counter')).toHaveText('1');
+    await page.click(`[data-note="${target}"]`);
+    await expect(page.locator('#feedback')).toHaveText(FEEDBACK_CORRECT);
+    // The retry hit must NOT count as "richtig erkannt" (A-10, REQ-043 AC2).
+    await expect(page.locator('#correct-counter')).toHaveText('0');
+    await expect(page.locator('#total-counter')).toHaveText('2');
+    // Next target arrives as ONE comparison order [target, attempt, next].
+    const orders = await playedOrders(page);
+    expect(orders[1]).toEqual([target, wrong, orders[1][2]]);
+    expect(orders[1][2]).not.toBe(target);
+  });
+
+  test('correct FIRST attempt counts as richtig erkannt (1/2)', async ({ page }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page);
+    await page.click(`[data-note="${target}"]`);
+    await expect(page.locator('#feedback')).toHaveText(FEEDBACK_CORRECT);
+    await expect(page.locator('#correct-counter')).toHaveText('1');
+    await expect(page.locator('#total-counter')).toHaveText('2');
+  });
+
+  test('a long retry chain never promotes the round to richtig erkannt (A-10)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const wrong = await otherNote(page, target);
+      await page.click(`[data-note="${wrong}"]`);
+      await expect(page.locator('#total-counter')).toHaveText('1');
+      await expect(page.locator('#correct-counter')).toHaveText('0');
+    }
+    await page.click(`[data-note="${target}"]`);
+    await expect(page.locator('#correct-counter')).toHaveText('0');
+    await expect(page.locator('#total-counter')).toHaveText('2');
+  });
+});
+
+test.describe('range selection (REQ-030..032, A-11)', () => {
+  test('changing the range during a round rebuilds and restarts the game', async ({ page }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page);
+    const wrong = await otherNote(page, target);
+    await page.click(`[data-note="${wrong}"]`);
+    await expect(page.locator('#total-counter')).toHaveText('1');
+    await page.selectOption('#range-lower-select', 'C4'); // valid C4–F4 → intermediate restart
+    await page.selectOption('#range-upper-select', 'C5'); // final range C4–C5
+    await expect(page.locator('#keyboard [data-note]')).toHaveCount(13); // C4..C5
+    await expect(page.locator('[data-note="C5"]')).toHaveCount(1);
+    // A-11/REQ-032 AC2: reset + new game starts immediately.
+    await expect(page.locator('#correct-counter')).toHaveText('0');
+    await expect(page.locator('#total-counter')).toHaveText('1');
+    await expect(page.locator('#feedback')).toHaveText('');
+    await expect
+      .poll(async () => (await playedOrders(page)).at(-1)?.[0])
+      .toMatch(/^(C|Cis|D|Dis|E|F|Fis|G|Gis|A|Ais|H)4$|^C5$/);
+  });
+
+  test('an invalid selection is rejected with a message and the selects re-sync (REQ-031)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    await startGame(page);
+    // Selecting the lower bound equal to the upper one yields a one-tone range:
+    // the selection is rejected (REQ-031 AC2) and the controls re-sync to the
+    // still-active range (REQ-031 AC3). A reversed combination (AC1) can never
+    // be built through the two selects — every intermediate state is validated;
+    // the lowerAboveUpper case is covered at the validation layer (unit test).
+    await page.selectOption('#range-lower-select', 'F4');
+    await expect(page.locator('#messages')).toContainText(
+      'Es müssen mindestens zwei verschiedene Töne gewählt werden',
+    );
+    await expect(page.locator('#range-lower-select')).toHaveValue('F3');
+    await expect(page.locator('#range-upper-select')).toHaveValue('F4');
+    await expect(page.locator('#keyboard [data-note]')).toHaveCount(13);
+    await expect(page.locator('#total-counter')).toHaveText('1'); // game untouched
+  });
+});
+
+test.describe('session model (REQ-035, REQ-056)', () => {
+  test('reload resets counters to 0/0 and the range to F3–F4', async ({ page }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page);
+    await page.click(`[data-note="${target}"]`);
+    await expect(page.locator('#total-counter')).toHaveText('2');
+    await page.reload();
+    await expect(page.locator('#correct-counter')).toHaveText('0');
+    await expect(page.locator('#total-counter')).toHaveText('0');
+    await expect(page.locator('#range-lower-select')).toHaveValue('F3');
+    await expect(page.locator('#range-upper-select')).toHaveValue('F4');
+    await expect(page.locator('#keyboard [data-note]')).toHaveCount(13);
+  });
+});
+
+test.describe('free play (REQ-011, REQ-022, REQ-047 AC1)', () => {
+  test('plays tones before a game starts without touching the counters', async ({ page }) => {
+    await page.goto(APP_URL);
+    await page.click('[data-note="F3"]');
+    await page.click('[data-note="A3"]');
+    expect(await playedOrders(page)).toEqual([['F3'], ['A3']]);
+    await expect(page.locator('#correct-counter')).toHaveText('0');
+    await expect(page.locator('#total-counter')).toHaveText('0');
+    await startGame(page);
+    await expect(page.locator('#total-counter')).toHaveText('1');
+  });
+});
+
+test.describe('pointer behaviour (REQ-013 AC2)', () => {
+  test.use({ hasTouch: true });
+
+  test('a touch press fires exactly one playback order — no auto-repeat', async ({ page }) => {
+    await page.goto(APP_URL);
+    const ordersBefore = (await playedOrders(page)).length;
+    const key = page.locator('#keyboard [data-note]').first();
+    await key.dispatchEvent('pointerdown', {
+      pointerId: 1,
+      pointerType: 'touch',
+      button: 0,
+      isPrimary: true,
+    });
+    expect((await playedOrders(page)).length - ordersBefore).toBe(1);
+    // The finger stays on the key: no repetition may fire.
+    await page.waitForTimeout(500);
+    expect((await playedOrders(page)).length - ordersBefore).toBe(1);
+  });
+});
+
+test.describe('PWA smoke (REQ-002)', () => {
+  test('manifest is linked and a service worker registers (DEV-SW)', async ({ page }) => {
+    await page.goto(APP_URL);
+    await expect(page.locator('link[rel="manifest"]')).toHaveCount(1);
+    await expect
+      .poll(async () =>
+        page.evaluate(() => navigator.serviceWorker.getRegistrations().then((r) => r.length)),
+      )
+      .toBeGreaterThan(0);
+  });
+});

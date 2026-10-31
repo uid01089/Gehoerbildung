@@ -1,0 +1,547 @@
+# Requirements — Gehörbildungs-App (Arbeitstitel „Gehörbildung“)
+
+|             |                                                                                                                                                                                                                                                                        |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Version** | 0.3                                                                                                                                                                                                                                                                    |
+| **Datum**   | 2026-10-31                                                                                                                                                                                                                                                             |
+| **Status**  | ✅ **Freigabefähig für Architektur/Design** — Review-Runde 1 (OF-1…OF-12) und Restpunkte aus Architektur-Review (OF-A-1, AA-1) eingearbeitet; Nutzerbestätigung F3–F4 geschlossen (ehem. OF-R2-2). 1 nicht blockierender Verifikationspunkt verbleibt in §9 (OF-R2-1). |
+| **Quelle**  | Feature-Wunsch des Nutzers (Originalnachricht, Deutsch) — siehe §10 Traceability; Entscheidungen aus Nutzer-Review Runde 1 — siehe §3.1                                                                                                                                |
+
+---
+
+## 1. Zweck und Zielsetzung
+
+Die Anwendung ist ein **Gehörbildungs-Tool**: Im Browser und zusätzlich als
+installierbare Web-App (PWA) verfügbar, zeigt sie eine **Klaviertastatur** an,
+deren Tasten beim Drücken **vorher aufgenommene MP3-Dateien** der
+entsprechenden Töne abspielen. Ein **Übungsmodus** (gestartet per Schaltfläche)
+spielt zufällig einen Ton aus dem eingestellten Tonumfang vor; der Nutzer
+erkennt den Ton, indem er die passende Taste drückt — bei Fehlversuchen bleibt
+die Runde offen (Retry bis richtig), maßgeblich für die Statistik ist der
+**erste Versuch pro Ton**. Erkannte und vorgegebene Töne werden **mitgezählt**.
+
+## 2. Geltungsbereich (Scope)
+
+**Im Scope:**
+
+- Anzeige und Bedienung einer Klaviertastatur im Browser (Desktop + Mobil)
+- Wiedergabe von pro Ton aufgenommenen MP3-Dateien aus dem App-Bundle (assets)
+- Einstellbarer Tonumfang mit dynamischer Tastaturgröße
+- Gehörbildungs-Spiel mit Button-Start, Retry-bis-richtig und Runden-Zählung
+- Sitzungsbezogene Zähler für richtig erkannte / insgesamt vorgegebene Töne
+- Installierbarkeit als Web-App/PWA (Soll)
+
+**Nicht im Scope:**
+
+- Nutzerkonten, Anmeldung, Server-Backend, Multi-User
+- Mehrspieler-/Wettkampfmodi
+- MIDI-Ein-/Ausgabe, Aufnahmefunktion in der App, Tonsynthese
+- Upload eigener Tondaten zur Laufzeit (Nutzerentscheidung OF-2)
+- Dauerhafte Speicherung von Zählern/Einstellungen, Reset-Button,
+  Statistikverlauf über Sitzungen hinaus (Nutzerentscheidung OF-7)
+- Replay-Funktion für den Zielton (Nutzerentscheidung OF-4)
+
+## 3. Entscheidungen (Nutzer-Review Runde 1, 2026-10-31) und verbleibende Annahmen
+
+### 3.1 Bestätigte Entscheidungen (ehem. OF-1…OF-12)
+
+| Ehem. Frage | Entscheidung                                                                                                                                                                                                            | Betrifft                                    |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| OF-1        | **Wissenschaftliche Pitch-Notation bestätigt** (C4 = mittleres C); Beispielbereich **F3–F4**. Deutsche Notennamen (H statt B, Fis/Cis/…) gelten weiterhin als Annahme (A-3).                                            | REQ-021, REQ-030, REQ-060                   |
+| OF-2        | **MP3-Dateien liegen im assets-Verzeichnis** des Quellcodes und werden im Build mitverarbeitet (fest im App-Bundle); **kein Nutzer-Upload**. Benennung: deutscher Notenname + Oktave, z. B. `F3.mp3`, `Fis3.mp3` (A-2). | REQ-020, REQ-021, NFR-006                   |
+| OF-3        | **Browser + PWA (installierbar)**; Offline-Fähigkeit **nicht zwingend** (Kann).                                                                                                                                         | REQ-002, NFR-003                            |
+| OF-4        | Feedback **ausschließlich visuell** (kein zusätzliches akustisches Richtig/Falsch-Signal); **kein Replay-Button** (REQ-046 entfallen).                                                                                  | REQ-043, REQ-046                            |
+| OF-5        | Vergleichswiedergabe **nacheinander** (dokumentierte Annahme A-4: zuerst der vorgegebene Ton, dann der Tastenton).                                                                                                      | REQ-042                                     |
+| OF-6        | **Retry bis richtig.** Runden-basierte Zählung: Gesamt = Anzahl vorgegebener Töne (Runden); „richtig erkannt“ = Runden, deren **erster Tastendruck** korrekt war; **Fehlversuche zählen nicht** in die Gesamtsumme.     | REQ-041, REQ-043, REQ-045, REQ-050, REQ-051 |
+| OF-7        | **Nur Session:** nichts speichern, **kein Reset-Button** (REQ-034/054/055 entfallen, REQ-056 neu).                                                                                                                      | REQ-050, REQ-056                            |
+| OF-8        | UI-Sprache **nur Deutsch**.                                                                                                                                                                                             | REQ-060                                     |
+| OF-9        | Ziel-Browser bestätigt; Latenz-Richtwert **200 ms** bestätigt.                                                                                                                                                          | NFR-001, NFR-002                            |
+| OF-10       | **Horizontales Scrollen** der Tastatur ok; Smartphone kann waagrecht (Landscape) gedreht werden.                                                                                                                        | REQ-061, NFR-004                            |
+| OF-11       | **Spielstart per Button: Ja.** Tonumfang-Wechsel während des Spiels → **neues Spiel** (Annahme A-11: neues Spiel setzt Spielzustand und Zähler zurück).                                                                 | REQ-032, REQ-047, REQ-056                   |
+| OF-12       | Tastenbeschriftung mit Notennamen: **Soll, standardmäßig sichtbar**; Umschaltmöglichkeit optional (REQ-063, Kann).                                                                                                      | REQ-062, REQ-063                            |
+
+### 3.2 Verbleibende Annahmen (A-x)
+
+| ID      | Annahme                                                                                                                                                                                                                                                                                                                                                                                                                 | Status                                                                                            | Betrifft                  |
+| ------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------- |
+| A-1     | UI-Sprache Deutsch; dieses Dokument ist auf Deutsch verfasst.                                                                                                                                                                                                                                                                                                                                                           | ✅ Bestätigt (OF-8)                                                                               | REQ-060                   |
+| A-2     | Tondaten: fertige MP3-Dateien im assets-Verzeichnis, im Build gebündelt; Benennung `Notenname<Oktave>.mp3` (z. B. `F3.mp3`, `Fis3.mp3`, `H4.mp3`), deutsche Namen ohne Sonderzeichen/Umlaute.                                                                                                                                                                                                                           | 🔶 Konvention festgelegt; Verifikation über die tatsächlichen Dateien ausstehend (§9, OF-R2-1)    | REQ-020, REQ-021          |
+| A-3     | Wissenschaftliche Pitch-Notation (C4 = mittleres C) **bestätigt**; deutsche Notennamen (H statt B; Fis/Cis/Gis/Ais für die Schwarztasten) weiterhin Annahme. **Klärung (AA-1, v0.3):** Die Dateibenennung nutzt ausschließlich Kreuz-Namen (Cis, Dis, Fis, Gis, Ais); B-Vorzeichennamen (Ces, Des, Es, Ges, As, B) bezeichnen dieselben Tasten (enharmonische Verwechslung) und werden über die Kreuz-Namen abgebildet. | 🔶 Teilweise bestätigt (§9, OF-R2-1)                                                              | REQ-021, REQ-030, REQ-060 |
+| A-4     | Die Vergleichswiedergabe erfolgt nacheinander: zuerst der vorgegebene Zielton, danach der Ton der gedrückten Taste.                                                                                                                                                                                                                                                                                                     | 🔶 Als Annahme dokumentiert (OF-5 bestätigt „nacheinander“, Reihenfolge als Annahme festgehalten) | REQ-042                   |
+| A-5     | Bei falschem Versuch bleibt die Runde offen (Retry bis richtig); Fehlversuche zählen nicht in „insgesamt“.                                                                                                                                                                                                                                                                                                              | ✅ Bestätigt (OF-6)                                                                               | REQ-045, REQ-050          |
+| A-6     | Zähler und Einstellungen sind sitzungsbasiert: keine Persistierung, kein Reset-Button.                                                                                                                                                                                                                                                                                                                                  | ✅ Bestätigt (OF-7)                                                                               | REQ-050, REQ-056          |
+| A-7     | Zielplattformen: Desktop (Maus) und Smartphone/Tablet (Touch) mit aktuellen Browser-Versionen.                                                                                                                                                                                                                                                                                                                          | ✅ Bestätigt (OF-9)                                                                               | NFR-001                   |
+| A-9     | Die App läuft zur Laufzeit ohne Serverkommunikation und ohne Anmeldung.                                                                                                                                                                                                                                                                                                                                                 | ✅ Bestätigt (OF-3)                                                                               | NFR-005                   |
+| A-10    | Eine Runde endet mit dem ersten korrekten Tastendruck; der **erste** Tastendruck einer Runde bestimmt, ob sie als „richtig erkannt“ zählt.                                                                                                                                                                                                                                                                              | ✅ Bestätigt (OF-6)                                                                               | REQ-041, REQ-043          |
+| A-11    | Tonumfang-Wechsel während des Spiels → es beginnt ein neues Spiel; ein neues Spiel setzt Spielzustand und Zähler zurück.                                                                                                                                                                                                                                                                                                | 🔶 Als Annahme dokumentiert (OF-11)                                                               | REQ-032, REQ-047, REQ-056 |
+| A-12    | Standard-Tonumfang beim Sitzungsstart: **F3–F4** (abgeleitet aus dem Nutzerbeispiel).                                                                                                                                                                                                                                                                                                                                   | ✅ Bestätigt durch Nutzer (OF-R2-2 geschlossen, 2026-10-31)                                       | REQ-035                   |
+| ~~A-8~~ | (entfallen — Replay wird nicht angeboten, OF-4)                                                                                                                                                                                                                                                                                                                                                                         | ❌ Entfallen                                                                                      | —                         |
+
+## 4. Begriffe und Konventionen
+
+- **Tonumfang:** Unterster und oberster Ton, der auf der Tastatur sichtbar,
+  spielbar und im Spiel vorgegeben werden kann (Beispiel des Nutzers: „F3–F4“).
+- **Oktav-Notation:** Wissenschaftliche Pitch-Notation, C4 = mittleres C (bestätigt, OF-1).
+- **Notennamen:** Deutsche Konvention (C, Cis, D, Dis, E, F, Fis, G, Gis, A, Ais, **H**, B);
+  H statt B, Fis/Cis statt F#/C# — als Annahme A-3 dokumentiert (Verifikation §9).
+- **Runde:** Eine Vorgabe eines Zieltons von dessen Abspielen bis zum ersten
+  korrekten Tastendruck (der die Runde beendet).
+- **Versuch/Fehlversuch:** Tastendruck während einer offenen Runde; ein
+  Fehlversuch trifft nicht den Zielton und zählt nicht in „insgesamt“.
+- **Neues Spiel:** Durch Schaltfläche (REQ-047) oder Tonumfang-Wechsel
+  (REQ-032, A-11) ausgelöster Neubeginn; setzt Spielzustand und Zähler zurück.
+- **Zielton:** Der zufällig gewählte Ton, den der Nutzer im Übungsmodus erkennen soll.
+- **Muss / Soll / Kann:** Priorisierung nach MoSCoW. „Muss“-Anforderungen
+  bilden das MVP; „Soll“/„Kann“ erweitern es.
+
+---
+
+## 5. Funktionale Anforderungen
+
+### 5.1 Feature A — Plattform & Bereitstellung
+
+#### REQ-001 — Nutzung im Webbrowser
+
+- **Priorität:** Muss
+- **Beschreibung:** Die Anwendung muss über einen Webbrowser ohne Installation
+  nutzbar sein (Aufruf über eine URL).
+- **Akzeptanzkriterien:**
+  - AC1: Aufruf in den unter NFR-001 gelisteten Browsern möglich, ohne dass der Nutzer etwas installieren muss.
+  - AC2: Alle Funktionen (Tastatur, Tonumfang-Einstellung, Spiel, Zähler) sind im Browser verfügbar.
+- **Constraints/Abhängigkeiten:** — (Basis für REQ-002)
+
+#### REQ-002 — Installierbare Web-App (PWA)
+
+- **Priorität:** Soll _(herabgestuft von Muss — Nutzerentscheidung OF-3)_
+- **Beschreibung:** Die Anwendung ist zusätzlich zur Browser-Nutzung als
+  installierbare Web-App („downloadbare Web-App“) auf Desktop und Mobilgerät
+  installierbar.
+- **Akzeptanzkriterien:**
+  - AC1: Die App bietet eine Installationsmöglichkeit an (z. B. „Zum Startbildschirm/Homescreen hinzufügen“ bzw. Browser-Install-Prompt).
+  - AC2: Nach der Installation startet die App im Stand-alone-Modus (eigenes Fenster bzw. Fullscreen ohne Browser-Leiste).
+  - AC3: Nach Installation sind alle Funktionen identisch zur Browser-Variante verfügbar.
+- **Constraints/Abhängigkeiten:** Offline-Fähigkeit ist optional (NFR-003, Kann — OF-3).
+
+### 5.2 Feature B — Klaviertastatur
+
+#### REQ-010 — Darstellung einer Klaviertastatur
+
+- **Priorität:** Muss
+- **Beschreibung:** Die Anwendung zeigt eine Klaviertastatur im üblichen
+  Piano-Layout (weiße Tasten, dazwischenliegende schwarze Tasten) an.
+- **Akzeptanzkriterien:**
+  - AC1: Weiße und schwarze Tasten sind in korrekter Piano-Anordnung dargestellt (Schwarztasten zwischen C–D, D–E, F–G, G–A, A–H).
+  - AC2: Jede dargestellte Taste entspricht genau einem Ton des aktuellen Tonumfangs.
+  - AC3: Tasten außerhalb des aktuellen Tonumfangs werden nicht angezeigt.
+- **Constraints/Abhängigkeiten:** Tonumfang gemäß Feature D (REQ-030 ff.).
+
+#### REQ-011 — Tastendruck spielt MP3-Datei ab
+
+- **Priorität:** Muss
+- **Beschreibung:** Beim Drücken einer Taste wird die MP3-Aufnahme des
+  entsprechenden Tons abgespielt.
+- **Akzeptanzkriterien:**
+  - AC1: Jede Taste spielt genau die Aufnahme ihres Tons ab (Zuordnung gemäß REQ-021).
+  - AC2: Funktioniert im freien Spiel (ohne aktive Runde); während einer offenen Runde gilt die Vergleichswiedergabe nach REQ-042.
+  - AC3: Bedienbar per Mausklick und per Touch.
+- **Constraints/Abhängigkeiten:** Audio-Dateien gemäß Feature C (REQ-020 ff.).
+
+#### REQ-012 — Tastaturgröße folgt dem Tonumfang
+
+- **Priorität:** Muss
+- **Beschreibung:** Basierend auf der Tonumfang-Einstellung ändert sich die
+  Größe (Anzahl und Breite der dargestellten Tasten) der Tastatur.
+- **Akzeptanzkriterien:**
+  - AC1: Nach Änderung des Tonumfangs zeigt die Tastatur genau die Tasten zwischen Unter- und Obergrenze (inklusive Grenztöne).
+  - AC2: Bei verkleinertem Tonumfang werden die Tasten breiter dargestellt (gleichbleibender Platzbedarf des Bereichs), bei vergrößertem enger.
+  - AC3: Die Anzeige passt sich unmittelbar nach Bestätigen der Einstellung an (ohne Neuladen der App).
+- **Constraints/Abhängigkeiten:** REQ-030, REQ-032.
+
+#### REQ-013 — Bedienung per Maus und Touch
+
+- **Priorität:** Muss
+- **Beschreibung:** Die Tastatur muss per Maus (Desktop) und per Touch
+  (Smartphone/Tablet) bedienbar sein.
+- **Akzeptanzkriterien:**
+  - AC1: Tastendruck löst die Wiedergabe sowohl bei Mausklick als auch bei Touch aus.
+  - AC2: Auf Touch-Geräten kann keine Taste versehentlich mehrfach ausgelöst werden, wenn der Finger auf einer Taste liegen bleibt (keine unbeabsichtigte Wiederholung).
+- **Constraints/Abhängigkeiten:** NFR-004 (Touch-Zielgrößen).
+
+### 5.3 Feature C — Audio und Tondaten
+
+#### REQ-020 — MP3-Datei pro Ton im App-Bundle
+
+- **Priorität:** Muss
+- **Beschreibung:** Für jeden Ton des unterstützten Gesamtbereichs muss genau
+  eine MP3-Aufnahme (ein einzelner Ton pro Datei) als Datei im
+  Tondaten-Bestand der App (assets-Verzeichnis im Quellcode) vorhanden und im
+  Build enthalten sein. Ein Upload von Tondaten zur Laufzeit existiert nicht
+  (Nutzerentscheidung OF-2).
+- **Akzeptanzkriterien:**
+  - AC1: Jeder Ton des maximal unterstützten Tonumfangs besitzt eine im App-Bundle enthaltene, abspielbare MP3-Datei.
+  - AC2: Fehlt die Datei eines Tons, so zeigt die App eine verständliche Meldung und spielt diesen Ton nicht (kein stummer Tastendruck ohne Rückmeldung).
+  - AC3: Die App bietet keine Funktion zum Hochladen oder Austauschen von Tondaten zur Laufzeit.
+- **Constraints/Abhängigkeiten:** A-2 (Aufnahmen werden bereitgestellt, nicht synthetisiert); Benennung siehe REQ-021.
+
+#### REQ-021 — Eindeutige Zuordnung Datei ↔ Ton
+
+- **Priorität:** Muss
+- **Beschreibung:** Die Zuordnung zwischen MP3-Datei und Ton erfolgt über die
+  Benennungskonvention `<deutscher Notenname><Oktave>.mp3` (z. B. `F3.mp3`,
+  `Fis3.mp3`, `H4.mp3`), mit Oktavangabe gemäß wissenschaftlicher
+  Pitch-Notation (C4 = mittleres C).
+- **Akzeptanzkriterien:**
+  - AC1: Jeder Ton ist über seinen Dateinamen eindeutig einer Taste zugeordnet; deutsche Notennamen für die Schwarztasten sind Cis, Dis, Fis, Gis, Ais.
+  - AC2: Die Konvention ist im Projekt dokumentiert, deckt alle Töne des Gesamtbereichs ab (inkl. Vorzeichen) und enthält keine Sonderzeichen/Umlaute in den Dateinamen.
+- **Constraints/Abhängigkeiten:** A-2 (Konvention festgelegt, Verifikation über tatsächliche Dateien §9/OF-R2-1), A-3 (deutsche Namen als Annahme).
+
+#### REQ-022 — Wiedergabeverhalten bei erneutem Drücken
+
+- **Priorität:** Soll
+- **Beschreibung:** Wird während einer laufenden Wiedergabe eine Taste gedrückt,
+  beendet die App die laufende Wiedergabe und startet die Wiedergabe der neu
+  gedrückten Taste (kein Überlagern mehrerer Töne).
+- **Akzeptanzkriterien:**
+  - AC1: Nachfolgender Tastendruck auf dieselbe Taste startet die Wiedergabe neu (Replay im freien Spiel).
+  - AC2: Nachfolgender Tastendruck auf eine andere Taste stoppt die alte und startet die neue Wiedergabe.
+  - AC3: Es sind nie zwei Töne gleichzeitig hörbar (die Vergleichswiedergabe im Spiel erfolgt nacheinander, siehe REQ-042).
+- **Constraints/Abhängigkeiten:** Gilt für das freie Spiel; während einer offenen Runde gilt die Reihenfolge nach REQ-042.
+
+### 5.4 Feature D — Tonumfang-Einstellung
+
+#### REQ-030 — Einstellbarer Tonumfang
+
+- **Priorität:** Muss
+- **Beschreibung:** Die Anwendung bietet eine Einstellmöglichkeit, mit der der
+  Tonumfang der Tastatur durch Angabe von Unter- und Obergrenze festgelegt
+  werden kann (Beispiel des Nutzers: „F3–F4“).
+- **Akzeptanzkriterien:**
+  - AC1: Unter- und Obergrenze sind einzeln einstellbar (je Notenname + Oktavbezeichnung gemäß wissenschaftlicher Pitch-Notation).
+  - AC2: Vorzeichen als Grenzen sind über die Kreuz-Namen (Cis, Dis, Fis, Gis, Ais) wählbar; B-Vorzeichennamen bezeichnen dieselben Tasten und sind über die Kreuz-Namen abgedeckt (Klärung AA-1, siehe A-3).
+  - AC3: Die Auswahl ist auf die im App-Bundle verfügbaren Töne begrenzt; der Gesamtbereich ergibt sich aus den vorhandenen MP3-Dateien (REQ-020).
+- **Constraints/Abhängigkeiten:** Notation bestätigt (OF-1); deutsche Namen als Annahme A-3.
+
+#### REQ-031 — Validierung des Tonumfangs
+
+- **Priorität:** Muss
+- **Beschreibung:** Ungültige Tonumfangs-Eingaben werden abgelehnt; die zuvor
+  gültige Einstellung bleibt wirksam.
+- **Akzeptanzkriterien:**
+  - AC1: Untergrenze über Obergrenze (z. B. F4–F3) wird abgelehnt und mit verständlicher Meldung quittiert.
+  - AC2: Unter- und Obergrenze identisch (Tonumfang mit nur 1 Ton) wird abgelehnt, da REQ-044 einen vom vorherigen verschiedenen Folgeton erfordert (Mindestumfang: 2 Töne).
+  - AC3: Bei Ablehnung bleibt die letzte gültige Einstellung aktiv.
+- **Constraints/Abhängigkeiten:** Konsistenz mit REQ-044.
+
+#### REQ-032 — Sofortige Anpassung der Tastatur
+
+- **Priorität:** Muss
+- **Beschreibung:** Nach einer gültigen Änderung des Tonumfangs passt sich die
+  Tastaturgröße unmittelbar an (siehe REQ-012).
+- **Akzeptanzkriterien:**
+  - AC1: Änderung der Einstellung führt ohne Neuladen der App zur angepassten Tastaturdarstellung.
+  - AC2: Ein Tonumfang-Wechsel während eines laufenden Spiels beendet dieses Spiel und beginnt ein **neues Spiel** — Spielzustand und Zähler werden zurückgesetzt (Annahme A-11, Nutzerentscheidung OF-11).
+- **Constraints/Abhängigkeiten:** REQ-012, REQ-040, REQ-047, A-11.
+
+#### REQ-033 — Tonumfang bestimmt Zufallsbereich des Spiels _(nachgetragen in v0.3 — in v0.2 versehentlich nicht definiert; Architektur-Review OF-A-1)_
+
+- **Priorität:** Muss
+- **Beschreibung:** Der im Übungsmodus zufällig gewählte Zielton wird
+  ausschließlich aus dem aktuell eingestellten Tonumfang gezogen.
+- **Akzeptanzkriterien:**
+  - AC1: Der Zielton liegt immer innerhalb des aktuell eingestellten Tonumfangs (Grenztöne inklusive).
+  - AC2: Jeder Ton des aktuellen Tonumfangs kann als Zielton vorgegeben werden; die Zufallsauswahl beschränkt sich nicht auf Teilbereiche.
+  - AC3: Nach Änderung des Tonumfangs gilt der neue Bereich für alle nachfolgenden Runden (Tonumfang-Wechsel startet ein neues Spiel, REQ-032 AC2).
+- **Constraints/Abhängigkeiten:** REQ-030, REQ-040; Abwechslung/kein unmittelbares Wiederholen des Zieltons ist in REQ-044 AC2 geregelt (nicht Gegenstand dieser Anforderung).
+
+#### REQ-035 — Standard-Tonumfang beim Sitzungsstart _(neu, Review Runde 1; vom Nutzer bestätigt in v0.3)_
+
+- **Priorität:** Muss
+- **Beschreibung:** Da keine Einstellungen persistiert werden (REQ-056), startet
+  die App bei jedem Sitzungsbeginn mit einem definierten Standard-Tonumfang
+  von **F3–F4** (Nutzerbeispiel, vom Nutzer bestätigt — A-12).
+- **Akzeptanzkriterien:**
+  - AC1: Beim Öffnen der App ist der Tonumfang F3–F4 voreingestellt.
+  - AC2: Der Standardwert kann über die Einstellung (REQ-030) jederzeit geändert werden.
+- **Constraints/Abhängigkeiten:** A-12 (vom Nutzer bestätigt — OF-R2-2 geschlossen); REQ-056.
+
+### 5.5 Feature E — Gehörbildungs-Spiel (Übungsmodus)
+
+#### REQ-040 — Zufälliger Zielton wird vorgegeben
+
+- **Priorität:** Muss
+- **Beschreibung:** Aus dem eingestellten Tonumfang wird zufällig ein Ton
+  ausgewählt und abgespielt, ohne dass die zugehörige Taste hervorgehoben wird.
+- **Akzeptanzkriterien:**
+  - AC1: Beim Start einer Runde ist genau ein Zielton hörbar.
+  - AC2: Der Zielton wird vor der Antwort nicht hervorgehoben: keine Markierung der zugehörigen Taste; die gleichmäßige Tastenbeschriftung (REQ-062) verrät den Zielton nicht.
+  - AC3: Der Zielton stammt aus dem aktuellen Tonumfang (REQ-033).
+- **Constraints/Abhängigkeiten:** REQ-033; Spielstart per Schaltfläche (REQ-047).
+
+#### REQ-041 — Bestätigung durch Tastendruck (Versuche)
+
+- **Priorität:** Muss
+- **Beschreibung:** Der Nutzer gibt seine Vermutung ab, indem er die
+  entsprechende Taste der Klaviertastatur drückt. Jeder Tastendruck während
+  einer offenen Runde ist ein Versuch.
+- **Akzeptanzkriterien:**
+  - AC1: Jeder Tastendruck während einer offenen Runde löst die Vergleichswiedergabe aus (REQ-042) und wird als Versuch gewertet.
+  - AC2: Die Runde endet mit dem ersten korrekten Tastendruck (A-10, REQ-045).
+  - AC3: Der erste Tastendruck der Runde bestimmt, ob die Runde als „richtig erkannt“ zählt (REQ-043, REQ-051).
+- **Constraints/Abhängigkeiten:** REQ-011, REQ-042, REQ-045; kein Replay vorhanden (REQ-046 entfallen, OF-4).
+
+#### REQ-042 — Vergleichswiedergabe beider Töne
+
+- **Priorität:** Muss
+- **Beschreibung:** Nach jedem Tastendruck während einer offenen Runde werden
+  **beide** Töne nacheinander abgespielt: zuerst der vorgegebene Zielton, dann
+  der Ton der gedrückten Taste (Annahme A-4, OF-5).
+- **Akzeptanzkriterien:**
+  - AC1: Beide Töne sind hörbar, in der Reihenfolge Zielton → Tastenton (A-4).
+  - AC2: Die Vergleichswiedergabe erfolgt bei jedem Versuch, unabhängig davon, ob der Versuch richtig oder falsch ist.
+- **Constraints/Abhängigkeiten:** A-4 (Reihenfolge als dokumentierte Annahme); im freien Spiel gilt REQ-011/REQ-022 ohne Zielton-Vergleich.
+
+#### REQ-043 — Bewertung der Antwort
+
+- **Priorität:** Muss
+- **Beschreibung:** Die App bewertet jeden Versuch und die Runde; maßgeblich
+  für die Statistik „richtig erkannt“ ist der **erste** Tastendruck der Runde.
+  Sie schreibt die Zähler fort (Feature F) und zeigt das Ergebnis visuell.
+- **Akzeptanzkriterien:**
+  - AC1: Entspricht der erste Tastendruck der Runde dem Zielton → die Runde zählt als „richtig erkannt“.
+  - AC2: Weicht der erste Tastendruck vom Zielton ab → die Runde zählt als vorgegeben, aber **nicht** als „richtig erkannt“ — auch wenn ein späterer Versuch korrekt ist (A-10, OF-6).
+  - AC3: Das Ergebnis des Versuchs (getroffen/verfehlt) wird **ausschließlich visuell** angezeigt; es erfolgt kein zusätzliches akustisches Richtig-/Falsch-Signal (OF-4).
+- **Constraints/Abhängigkeiten:** REQ-050, REQ-051, REQ-052; A-10.
+
+#### REQ-044 — Neue Runde nach richtiger Antwort
+
+- **Priorität:** Muss
+- **Beschreibung:** Wenn beide Töne gleich sind (korrekter Tastendruck), wird
+  ein **anderer** Ton (von der App zufällig gewählt, verschieden vom bisherigen
+  Zielton) abgespielt, und das Spiel beginnt die nächste Runde von vorne.
+- **Akzeptanzkriterien:**
+  - AC1: Nach der ersten korrekten Bestätigung startet automatisch eine neue Runde mit neuem Zielton.
+  - AC2: Der neue Zielton unterscheidet sich vom Zielton der soeben abgeschlossenen Runde.
+  - AC3: Vor der neuen Bewertung ist der neue Zielton hörbar (REQ-040 gilt unverändert).
+- **Constraints/Abhängigkeiten:** Mindestumfang 2 Töne (REQ-031, AC2).
+
+#### REQ-045 — Retry bis richtig _(überarbeitet, OF-6)_
+
+- **Priorität:** Muss
+- **Beschreibung:** Nach einem Tastendruck, der nicht dem Zielton entspricht,
+  bleibt die Runde offen („Retry bis richtig“): Der Zielton bleibt vorgegeben,
+  und der Nutzer kann erneut drücken, bis er den richtigen Ton trifft.
+- **Akzeptanzkriterien:**
+  - AC1: Ein Fehlversuch beendet die Runde nicht; dieselbe Runde läuft weiter, bis der Zielton getroffen wird.
+  - AC2: Fehlversuche erhöhen „insgesamt“ nicht (REQ-050) und machen die Runde nicht zu einer „richtig erkannten“ Runde (REQ-043, A-10).
+  - AC3: Nach dem ersten korrekten Tastendruck endet die Runde und es beginnt eine neue (REQ-044).
+- **Constraints/Abhängigkeiten:** A-5, A-10; ersetzt die frühere Regel „neue Runde nach falscher Antwort“ (geändert durch OF-6).
+
+#### ~~REQ-046~~ — Replay des Zieltons — **entfallen**
+
+- Auf Nutzerentscheidung (OF-4, Review Runde 1) wird **kein Replay-Button**
+  angeboten. Die ID ist nicht wiederverwendet; Spur in §8/§11.
+
+#### REQ-047 — Spielstart per Schaltfläche _(neu, OF-11)_
+
+- **Priorität:** Muss
+- **Beschreibung:** Der Übungsmodus beginnt ausschließlich durch explizites
+  Auslösen durch den Nutzer (Schaltfläche „Spiel starten“ bzw. „Neues Spiel“).
+- **Akzeptanzkriterien:**
+  - AC1: Vor dem Spielstart ist freies Spielen auf der Tastatur möglich (REQ-011), ohne dass Zähler sich ändern.
+  - AC2: Der Spielstart setzt Spielzustand und Zähler zurück (Zähler = 0/0) und beginnt die erste Runde: ein Zielton wird vorgegeben (REQ-040).
+  - AC3: Während einer offenen Runde ist der Start einer Runde nur durch Tastendruck (Versuch) möglich; zwischen Runden läuft das Spiel automatisch weiter (REQ-044), bis ein neues Spiel gestartet oder der Tonumfang geändert wird.
+- **Constraints/Abhängigkeiten:** A-11 (neues Spiel setzt Zustand und Zähler zurück); REQ-032 (Tonumfang-Wechsel → neues Spiel), REQ-050/REQ-056.
+
+### 5.6 Feature F — Zähler und Statistik
+
+#### REQ-050 — Zähler „insgesamt vorgegebene Töne“ _(präzisiert, OF-6)_
+
+- **Priorität:** Muss
+- **Beschreibung:** Es wird mitgezählt, wie viele Töne insgesamt vorgegeben
+  wurden — Runden-basiert: jeder vorgegebene Zielton zählt genau einmal.
+- **Akzeptanzkriterien:**
+  - AC1: Jeder neue Zielton (Rundenbeginn) erhöht „insgesamt“ genau um 1; Fehlversuche innerhalb einer Runde erhöhen den Zähler **nicht** (OF-6, A-5).
+  - AC2: Der Zähler startet bei 0 zu Beginn jeder Sitzung und bei jedem Spiel(neu)start (REQ-047, A-11); er wird nicht dauerhaft gespeichert (REQ-056).
+- **Constraints/Abhängigkeiten:** REQ-043, REQ-047, REQ-056.
+
+#### REQ-051 — Zähler „richtig erkannte Töne“ _(präzisiert, OF-6)_
+
+- **Priorität:** Muss
+- **Beschreibung:** Es wird mitgezählt, wie viele Töne richtig erkannt wurden —
+  eine Runde gilt als richtig erkannt, wenn ihr **erster** Tastendruck korrekt
+  war.
+- **Akzeptanzkriterien:**
+  - AC1: Nur Runden, deren erster Tastendruck dem Zielton entspricht (REQ-043, AC1), erhöhen diesen Zähler.
+  - AC2: Der Wert kann „insgesamt“ nie übersteigen.
+- **Constraints/Abhängigkeiten:** REQ-050, REQ-043, A-10.
+
+#### REQ-052 — Anzeige der Zähler
+
+- **Priorität:** Muss
+- **Beschreibung:** Beide Zähler (richtig erkannt / insgesamt vorgegeben) sind
+  während des Spielens sichtbar.
+- **Akzeptanzkriterien:**
+  - AC1: Beide Werte sind ohne Scrollen/Umstellen im Spielbildschirm ablesbar.
+  - AC2: Werte aktualisieren sich unmittelbar nach Bewertung einer Runde.
+- **Constraints/Abhängigkeiten:** —
+
+#### REQ-053 — Anzeige der Trefferquote
+
+- **Priorität:** Kann
+- **Beschreibung:** Zusätzlich zur absoluten Zählung wird die Trefferquote in
+  Prozent angezeigt.
+- **Akzeptanzkriterien:**
+  - AC1: Quote = richtig / insgesamt, gerundet auf ganze Prozent.
+  - AC2: Bei 0 vorgegebenen Tönen wird kein irreführender Wert (z. B. „0 %“ vs. „—“) angezeigt, sondern ein definiertes Neutral-Element.
+- **Constraints/Abhängigkeiten:** REQ-050, REQ-051.
+
+#### ~~REQ-054~~ — Reset der Zähler — **entfallen**
+
+#### ~~REQ-055~~ — Dauerhaftes Speichern der Zähler — **entfallen**
+
+- Auf Nutzerentscheidung (OF-7, Review Runde 1): kein Reset-Button, keine
+  Persistierung. IDs nicht wiederverwendet; Nachfolgeanforderung REQ-056.
+
+#### REQ-056 — Sitzungsbezogener Zustand: keine Persistierung, kein Reset _(neu, OF-7)_
+
+- **Priorität:** Muss
+- **Beschreibung:** Zähler und Spielzustand sind sitzungsbasiert: Es wird nichts
+  dauerhaft gespeichert, und es gibt keinen Reset-Button für die Zähler.
+- **Akzeptanzkriterien:**
+  - AC1: Nach Schließen und erneutem Öffnen der App zeigen beide Zähler 0, und der Tonumfang ist auf den Standardwert (REQ-035) eingestellt.
+  - AC2: Die App bietet keine Funktion zum Zurücksetzen der Zähler; ein Nullstand entsteht nur durch Sitzungsneubeginn oder Spiel(neu)start (REQ-047, REQ-032 AC2, A-11).
+  - AC3: Es gibt keine Einstellmöglichkeit zur Deaktivierung dieses Verhaltens (keine Persistierungs-Option).
+- **Constraints/Abhängigkeiten:** A-6 (bestätigt, OF-7); REQ-035, REQ-047, REQ-050.
+
+### 5.7 Feature G — Benutzeroberfläche und Sprache
+
+#### REQ-060 — Sprache der Benutzeroberfläche
+
+- **Priorität:** Muss
+- **Beschreibung:** Die Benutzeroberfläche ist auf Deutsch (bestätigt, OF-8).
+- **Akzeptanzkriterien:**
+  - AC1: Alle Beschriftungen, Meldungen und Einstellungsdialoge sind auf Deutsch.
+  - AC2: Notennamen folgen der deutschsprachigen Konvention mit H (Annahme A-3, Verifikation §9).
+- **Constraints/Abhängigkeiten:** A-1, A-3.
+
+#### REQ-061 — Responsive Darstellung
+
+- **Priorität:** Muss
+- **Beschreibung:** Die Benutzeroberfläche ist auf Desktop- und
+  Mobilgerät-Bildschirmgrößen übersichtlich und voll bedienbar.
+- **Akzeptanzkriterien:**
+  - AC1: Tastatur, Zähler und Einstellungen sind bei typischen Smartphone- (z. B. 360 px Breite) und Desktop-Breiten vollständig erreichbar.
+  - AC2: Bei sehr großem Tonumfang wird die Tastatur horizontal scrollbar dargestellt (bestätigt, OF-10); jede Taste bleibt dabei erkennbar und bedienbar.
+  - AC3: Die Nutzung auf dem Smartphone ist im Hoch- und Querformat (Landscape) möglich (bestätigt, OF-10).
+- **Constraints/Abhängigkeiten:** NFR-004.
+
+#### REQ-062 — Tastenbeschriftung mit Notennamen _(angehoben auf Soll, OF-12)_
+
+- **Priorität:** Soll _(heraufgestuft von Kann — „wenn möglich“)_
+- **Beschreibung:** Die Tasten sind standardmäßig mit ihrem Notennamen
+  beschriftet (deutsche Namen gemäß A-3).
+- **Akzeptanzkriterien:**
+  - AC1: Standardmäßig ist auf jeder Taste ihr Notenname sichtbar.
+  - AC2: Die Beschriftung widerspricht nicht REQ-040: Der Zielton wird nicht hervorgehoben; alle Tasten sind gleichmäßig beschriftet.
+- **Constraints/Abhängigkeiten:** A-3 (deutsche Namen als Annahme, §9); Umschaltmöglichkeit siehe REQ-063.
+
+#### REQ-063 — Ein-/Ausblendbare Tastenbeschriftung _(neu, OF-12)_
+
+- **Priorität:** Kann _(„falls aufwendig“ — optional)_
+- **Beschreibung:** Die Tastenbeschriftung kann ein- und ausgeblendet werden.
+- **Akzeptanzkriterien:**
+  - AC1: Umschaltmöglichkeit für die Beschriftung ist vorhanden.
+  - AC2: Der Zustand der Beschriftung wird nicht dauerhaft gespeichert (REQ-056).
+- **Constraints/Abhängigkeiten:** REQ-062, REQ-056.
+
+---
+
+## 6. Nicht-funktionale Anforderungen
+
+| ID      | Priorität                             | Anforderung                                                                                                                                                           | Akzeptanzkriterien (messbar)                                                                                                                                                      | Status       |
+| ------- | ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------ |
+| NFR-001 | Muss                                  | **Unterstützte Plattformen/Browser:** aktuelle Versionen von Chrome, Edge, Firefox, Safari (Desktop) sowie Chrome (Android) und Safari (iOS/iPadOS).                  | Funktionsfähigkeit gemäß REQ-001–REQ-052 auf den genannten Plattformen (A-7; bestätigt OF-9).                                                                                     | ✅ Bestätigt |
+| NFR-002 | Soll                                  | **Reaktionszeit der Wiedergabe:** Die Wiedergabe beginnt nach Tastendruck ohne merkliche Verzögerung.                                                                 | Wiedergabebeginn ≤ 200 ms nach Tastendruck auf einem durchschnittlichen Endgerät (bestätigt OF-9).                                                                                | ✅ Bestätigt |
+| NFR-003 | Kann _(herabgestuft von Soll — OF-3)_ | **Offline-Fähigkeit:** Nach Installation bzw. erstem Laden ist die App ohne Internetverbindung nutzbar (inkl. aller MP3-Tondaten).                                    | Alle Muss-Funktionen funktionieren im Flugmodus nach einmaligem Laden.                                                                                                            | ⬇️ Optional  |
+| NFR-004 | Muss                                  | **Touch-Ergonomie:** Tasten sind auf Touch-Geräten ohne häufige Fehlbedienungen benachbarter Tasten bedienbar.                                                        | Bedienbarkeit auf Smartphone mit Standard-Display (Hoch- und Querformat, OF-10) durch Nutzungstest verifiziert; Tastatur bei großem Tonumfang horizontal scrollbar (REQ-061 AC2). | ✅ Bestätigt |
+| NFR-005 | Soll                                  | **Autarkie zur Laufzeit:** Betrieb ohne Serverkommunikation, ohne Anmeldung, ohne Übertragung personenbezogener Daten.                                                | Netzwerkmonitoring während der Nutzung zeigt keine zwingenden Serveraufrufe nach dem Laden (bestätigt OF-3).                                                                      | ✅ Bestätigt |
+| NFR-006 | Soll                                  | **Erweiterbarkeit der Tondaten:** Neue oder zusätzliche MP3-Tondaten können im assets-Verzeichnis ergänzt werden, ohne die Anwendungslogik anzupassen.                | Hinzufügen einer MP3-Datei nach der dokumentierten Konvention (REQ-021) und Neubau des Bundles macht den Ton verfügbar.                                                           | —            |
+| NFR-007 | Muss                                  | **Verständlichkeit:** Fehler- und Hinweismeldungen (z. B. ungültiger Tonumfang, fehlende MP3-Datei) sind in verständlichem Deutsch formuliert und nennen die Ursache. | Jede unter REQ-031/REQ-020 genannte Fehlsituation zeigt eine aussagekräftige Meldung.                                                                                             | —            |
+
+---
+
+## 7. Priorisierung (MVP-Abgrenzung)
+
+**MVP = alle „Muss“-Anforderungen:**
+Browser-Nutzung (REQ-001), Klaviertastatur (REQ-010–REQ-013), MP3-Wiedergabe
+aus dem Bundle (REQ-020, REQ-021), Tonumfang-Einstellung mit Validierung,
+Standardwert und Zufallsbereich (REQ-030–REQ-033, REQ-035), Spielablauf mit
+Button-Start, Retry-bis-richtig, Vergleichswiedergabe, Bewertung, neue Runde
+(REQ-040–REQ-045, REQ-047), sitzungsbasierte Zähler mit Anzeige ohne
+Persistierung/Reset (REQ-050–REQ-052, REQ-056), deutsche responsive UI
+(REQ-060, REQ-061), Browser-/Touch-Grundlagen (NFR-001, NFR-004, NFR-007).
+
+**Soll (nach MVP vorgesehen):** REQ-002 (installierbare PWA), REQ-022,
+REQ-062 (Beschriftung default sichtbar), NFR-002, NFR-005, NFR-006.
+
+**Kann (optional):** REQ-053 (Trefferquote), REQ-063 (Beschriftung umschaltbar),
+NFR-003 (Offline-Fähigkeit).
+
+**Entfallen (Review Runde 1):** REQ-034, REQ-046, REQ-054, REQ-055.
+
+---
+
+## 8. Konsistenz-Review (Stand 2026-10-31, nach Review-Runde 1 + Architektur-Review)
+
+- [x] Jede Anforderung ist einzeln testbar (ACs objektiv prüfbar formuliert).
+- [x] Keine Überlappung: Versuch/Bewertung (REQ-041/043) getrennt von Zählung (REQ-050/051), Anzeige (REQ-052) und Sitzungsverhalten (REQ-056).
+- [x] Zählregeln widerspruchsfrei: „insgesamt“ = Runden (Fehlversuche zählen nicht), „richtig erkannt“ = erster Tastendruck korrekt (A-10, OF-6) — konsistent über REQ-041/043/045/050/051.
+- [x] Randfälle abgedeckt: 1-Ton-Umfang (REQ-031), fehlende MP3-Datei (REQ-020), laufende Wiedergabe (REQ-022), 0 Runden (REQ-053), Tonumfang-Wechsel während Runde (REQ-032/A-11), Spielstart (REQ-047).
+- [x] Früher Zielkonflikt REQ-040 vs. REQ-062 aufgelöst: Beschriftung standardmäßig sichtbar, Zielton wird nicht hervorgehoben (REQ-040 AC2 präzisiert).
+- [x] 4 Anforderungen entfallen (REQ-034, REQ-046, REQ-054, REQ-055) — IDs nicht wiederverwendet, Entfall in §11 dokumentiert.
+- [x] Referenz-Integrität: REQ-033 ist in v0.3 in §5.4 definiert (in v0.2 versehentlich fehlend, Architektur-Review OF-A-1); alle Referenzen (REQ-040 AC3, §7, §10) sind aufgelöst.
+- [x] Vorzeichen-Konsistenz: REQ-030 AC2 an die Kreuz-Namen-Konvention (REQ-021/A-3) angeglichen; Klärung in A-3 dokumentiert (Architektur-Anmerkung AA-1).
+- [x] OF-R2-2 geschlossen: Standard-Tonumfang F3–F4 vom Nutzer bestätigt (A-12 → bestätigt, REQ-035 bestätigt).
+- [ ] **Offen (nicht blockierend):** 1 Verifikationspunkt in §9 (OF-R2-1: MP3-Benennung anhand der tatsächlichen Dateien).
+
+---
+
+## 9. Verbleibende offene Punkte (nicht blockierend)
+
+| ID      | Punkt                                                                                                                                                                                                                                                                                                                                                         | Betrifft          | Blockierend? |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------------ |
+| OF-R2-1 | **MP3-Benennung & deutsche Notennamen verifizieren:** Konvention `<deutscher Notenname><Oktave>.mp3` (z. B. `F3.mp3`, `Fis3.mp3`, `H4.mp3`; Schwarztasten ausschließlich Kreuz-Namen Cis/Dis/Fis/Gis/Ais, siehe A-3) wird bestätigt, sobald die tatsächlichen Dateien im assets-Verzeichnis vorliegen. Weichen sie ab, sind REQ-021 sowie A-2/A-3 anzupassen. | REQ-021, A-2, A-3 | Nein         |
+
+---
+
+## 10. Traceability — Ursprung der Anforderungen
+
+| Feature-Wunsch (Originalnachricht) / Review-Entscheidung                                                          | Anforderungen                                                 |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| „im Browser … als downloadbare Web-App“                                                                           | REQ-001, REQ-002 (Soll), NFR-003 (Kann), NFR-005              |
+| „Klaviertastatur angezeigt … beim Drücken … mp3-Datei abspielt“                                                   | REQ-010, REQ-011, REQ-020, REQ-021, REQ-022                   |
+| „zur Gehörbildung verwendet“                                                                                      | Feature E gesamt (REQ-040–REQ-045, REQ-047)                   |
+| „Einstellmöglichkeit … Tonumfang … Größe der Tastatur geändert“                                                   | REQ-012, REQ-030, REQ-031, REQ-032, REQ-035                   |
+| „zufällig ein Ton abgespielt … durch Drücken bestätigt … beide abgespielt … wenn gleich, anderer Ton … von vorne“ | REQ-033, REQ-040, REQ-041, REQ-042, REQ-043, REQ-044, REQ-045 |
+| „mitgezählt … richtig erkannt … insgesamt vorgegeben“                                                             | REQ-050, REQ-051, REQ-052, REQ-053, REQ-056                   |
+| Review Runde 1: Spielstart per Button; Tonumfang-Wechsel → neues Spiel                                            | REQ-047, REQ-032 (AC2), A-11                                  |
+| Review Runde 1: nur visuelles Feedback, kein Replay                                                               | REQ-043 (AC3); REQ-046 entfallen                              |
+| Review Runde 1: Tastenbeschriftung                                                                                | REQ-062, REQ-063                                              |
+| Review Runde 1: Session-only, kein Reset                                                                          | REQ-056; REQ-034/054/055 entfallen                            |
+| (Implizit, bestätigt)                                                                                             | REQ-060/REQ-061 (UI/Sprache), NFR-001/002/004/006/007         |
+
+**Verweise auf Nachbar-Dokumente:** `doc/architecture.md` (v0.2) existiert und
+basiert auf dieser Requirements-Fassung; die dortigen Bereinigungspunkte OF-A-1
+(REQ-033) und AA-1 (Vorzeichen-Konsistenz) sind mit v0.3 umgesetzt.
+`doc/design.md` existiert noch nicht — es entsteht auf Basis dieser Fassung und
+ist mit ihr in Sync zu halten.
+
+---
+
+## 11. Änderungshistorie
+
+| Version | Datum      | Änderung                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| ------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0.1     | 2026-10-31 | Erstfassung (Entwurf) aus Feature-Wunsch; 12 offene Fragen zur Review                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| 0.2     | 2026-10-31 | **Nutzer-Review Runde 1 eingearbeitet (OF-1…OF-12 entschieden):** Notation bestätigt (wissenschaftliche Pitch-Notation, Beispiel F3–F4); MP3s im assets-Bundle ohne Upload, Benennungskonvention `Notenname<Oktave>.mp3` (A-2); REQ-002 Muss→Soll (PWA), NFR-003 Soll→Kann (Offline); Feedback nur visuell, REQ-046 entfallen; Vergleichswiedergabe nacheinander Zielton→Tastenton (A-4); REQ-041/043/045/050/051 überarbeitet (Retry bis richtig, Runden-Zählung, erste-Druck-Regel A-10); REQ-034/054/055 entfallen (Session-only, kein Reset), REQ-056 neu; REQ-047 neu (Spielstart per Button), REQ-032 AC2 (Tonumfang-Wechsel → neues Spiel, A-11); REQ-035 neu (Standard-Tonumfang F3–F4, A-12); REQ-062 Kann→Soll (Beschriftung default sichtbar), REQ-063 neu (umschaltbar, Kann); REQ-061/NFR-004 ergänzt (Scrollen, Landscape); NFR-001/002 bestätigt (200 ms); OF-8 (nur Deutsch) bestätigt; §9 auf 2 nicht blockierende Punkte reduziert |
+| 0.3     | 2026-10-31 | **Restpunkte aus Architektur-Review + Nutzerbestätigung:** REQ-033 „Tonumfang bestimmt Zufallsbereich des Spiels" nachgetragen (in v0.2 versehentlich nicht definiert; Referenzen REQ-040 AC3, §7, §10 aufgelöst — Architektur-Review OF-A-1); Vorzeichen-Konsistenz geklärt: Dateibenennung nutzt ausschließlich Kreuz-Namen (Cis/Dis/Fis/Gis/Ais), B-Vorzeichennamen werden enharmonisch über die Kreuz-Namen abgebildet (REQ-030 AC2 angeglichen, klärender Satz in A-3 — Architektur-Anmerkung AA-1); OF-R2-2 geschlossen: Standard-Tonumfang F3–F4 vom Nutzer bestätigt (A-12 → bestätigt, REQ-035 bestätigt); §9 auf OF-R2-1 reduziert; Verweis auf existierende `doc/architecture.md` v0.2 korrigiert. Keine Änderung an bestehendem Verhalten; REQ-033 ist die formale Definition des bereits implizit geforderten Verhaltens                                                                                                                |
