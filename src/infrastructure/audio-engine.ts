@@ -46,6 +46,14 @@ export class WebAudioEngine implements AudioEngine {
    * the context synchronously inside that gesture, which iOS accepts.
    */
   private needsFreshContext = false;
+  /**
+   * Whether the current context was created synchronously inside a user
+   * gesture. iOS WebKit may report a pre-gesture context as `running` after
+   * a successful resume yet keep it silent — the reliable unlock is a
+   * context created within the gesture, so the first `unlock()` replaces any
+   * pre-gesture context (deterministic, not relying on resume() success).
+   */
+  private contextCreatedInGesture = false;
 
   constructor(catalog: NoteCatalog) {
     this.catalog = catalog;
@@ -55,10 +63,10 @@ export class WebAudioEngine implements AudioEngine {
       document.addEventListener('visibilitychange', () => {
         this.resumeWhenVisible();
       });
-      // WebKit recognises `pointerup`/`touchend` — not `pointerdown` — as user
-      // activation for audio unlocking; retry the unlock on every such gesture
-      // (idempotent: early-returns once the context is running).
-      for (const gestureType of ['pointerup', 'touchend'] as const) {
+      // WebKit recognises `pointerup`/`touchend`/`click` — not `pointerdown` —
+      // as user activation for audio unlocking; retry the unlock on every such
+      // gesture (idempotent: early-returns once the context is running).
+      for (const gestureType of ['pointerup', 'touchend', 'click'] as const) {
         document.addEventListener(gestureType, () => {
           this.unlock();
         });
@@ -108,11 +116,18 @@ export class WebAudioEngine implements AudioEngine {
    * synchronously inside that gesture.
    */
   unlock(): void {
-    if (this.needsFreshContext) {
+    if (this.needsFreshContext || (this.context !== null && !this.contextCreatedInGesture)) {
+      // Deterministic iOS unlock: never play through a context that was
+      // created outside a user gesture — replace it inside this gesture
+      // (iOS WebKit may report such a context as `running` yet keep it silent).
       this.recreateContextInGesture();
       return;
     }
+    const contextBefore = this.context;
     const context = this.ensureContext();
+    if (contextBefore === null) {
+      this.contextCreatedInGesture = true; // created just now, inside this gesture
+    }
     if (context.state === 'running') {
       return;
     }
@@ -130,21 +145,23 @@ export class WebAudioEngine implements AudioEngine {
   }
 
   /**
-   * Replaces a context that refuses to resume with one created synchronously
-   * inside the current user gesture (iOS accepts in-gesture creation).
-   * Cached buffers stay usable — an `AudioBuffer` is not bound to a context.
+   * Replaces the current context with one created synchronously inside the
+   * current user gesture (iOS accepts in-gesture creation and starts it
+   * unlocked). Cached buffers stay usable — an `AudioBuffer` is not bound to
+   * a context; sources of the abandoned context decay silently.
    */
   private recreateContextInGesture(): void {
     this.needsFreshContext = false;
+    this.contextCreatedInGesture = true;
     const previous = this.context;
     const context = new AudioContext();
     this.context = context;
     this.playSilentUnlockProbe(context);
-    if (previous && previous.state !== 'closed') {
-      void previous.close().catch(() => {
-        // Already closed — harmless.
-      });
-    }
+    // The previous context is deliberately NOT closed: `decodeAudioData`
+    // calls still in flight on it must complete (closing would reject them
+    // and falsely mark tones as broken). It holds no audible sources — it
+    // never ran — and is simply abandoned for garbage collection.
+    void previous;
   }
 
   /** Registers a handler for per-note load/decode failures (REQ-020 AC2). */
