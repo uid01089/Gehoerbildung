@@ -1,5 +1,5 @@
 import type { SessionState } from '../core/types';
-import { formatNote, type Note, type NoteName } from '../domain/music/note';
+import { formatNote, isBlackKey, type Note } from '../domain/music/note';
 import { enumerateRange } from '../domain/music/pitch-range';
 import { keyboardAriaLabel } from './texts';
 
@@ -8,16 +8,6 @@ const MIN_WHITE_KEY_WIDTH_PX = 44;
 
 /** Black keys are ~62 % of the neighbouring white key width (design.md §9.2). */
 const BLACK_KEY_WIDTH_RATIO = 0.62;
-
-const WHITE_NOTE_NAMES: ReadonlySet<NoteName> = new Set<NoteName>([
-  'C',
-  'D',
-  'E',
-  'F',
-  'G',
-  'A',
-  'H',
-]);
 
 /** Render contract of the keyboard partial view. */
 export interface KeyboardViewContract {
@@ -33,14 +23,26 @@ export interface KeyboardViewDependencies {
 /**
  * Renders the piano keyboard (design.md §9.2): white keys as equal flex
  * children (min 44 px, container `max(100%, whites × 44 px)`), black keys
- * absolutely positioned between their neighbouring white keys. Rebuilds only
- * when the structural signature (range, labels, availability) changes so an
- * in-progress pointer gesture is never destroyed.
+ * absolutely positioned between their neighbouring white keys. The black/white
+ * classification comes once from the domain (`isBlackKey`, design.md §4.1).
+ * Rebuilds only when the structural signature (range, labels, availability,
+ * halftones toggle) changes so an in-progress pointer gesture is never
+ * destroyed.
+ *
+ * Disabled derivation (REQ-066 AC3, DD-4): a black key is deactivated purely
+ * from the session state — `button.disabled = isBlackKey(note) &&
+ * !session.halftonesIncluded` — rendered but dimmed via the `deactivated`
+ * class, deliberately distinct from `unavailable` keys, which stay tappable so
+ * a press can show the REQ-020 AC2 message. Deactivation wins over
+ * `unavailable` (a disabled button cannot fire the message anyway; the note is
+ * not playable in either case).
  *
  * Input semantics (REQ-013 AC2, REQ-042 Nutzerentscheid 2026-10-31): every
  * key contact fires exactly one press on pointerdown; the held pointer ids
  * are tracked so the release of the LAST contact fires `onKeyRelease`
- * (target replay during an open round). Release detection uses window-level
+ * (target replay during an open round). Contacts on deactivated keys
+ * (REQ-066 AC3) are dropped before tracking — no reaction to pointer input.
+ * Release detection uses window-level
  * `pointerup`/`pointercancel` listeners — robust when the pointer leaves the
  * key mid-gesture and without touching `touch-action: pan-x` panning.
  */
@@ -83,6 +85,14 @@ export class KeyboardView implements KeyboardViewContract {
     if (!keyButton) {
       return;
     }
+    // Deactivated black key (REQ-066 AC3): no reaction to pointer input at
+    // all. The native disabled attribute blocks activation, but the
+    // delegated pointerdown still arrives here — so the contact is dropped
+    // BEFORE it is tracked (no press, no release effect, and no REQ-020
+    // message whose cause would be untruthful).
+    if (keyButton instanceof HTMLButtonElement && keyButton.disabled) {
+      return;
+    }
     const note = this.noteByKey.get(keyButton.dataset.note ?? '');
     if (!note) {
       return;
@@ -117,6 +127,7 @@ export class KeyboardView implements KeyboardViewContract {
       formatNote(session.range.lowestNote),
       formatNote(session.range.highestNote),
       session.labelsVisible ? '1' : '0',
+      session.halftonesIncluded ? '1' : '0', // REQ-066: rebuild on toggle even if playableNotes alone would not change
       session.playableNotes.map(formatNote).join(','),
     ].join('|');
   }
@@ -124,7 +135,7 @@ export class KeyboardView implements KeyboardViewContract {
   private rebuild(session: SessionState): void {
     const notes = enumerateRange(session.range);
     const playableKeys = new Set(session.playableNotes.map(formatNote));
-    const whiteCount = notes.filter((note) => WHITE_NOTE_NAMES.has(note.name)).length;
+    const whiteCount = notes.filter((note) => !isBlackKey(note)).length;
     const whiteWidthPercent = whiteCount === 0 ? 100 : 100 / whiteCount;
     const blackWidthPercent = whiteWidthPercent * BLACK_KEY_WIDTH_RATIO;
 
@@ -133,7 +144,7 @@ export class KeyboardView implements KeyboardViewContract {
     const fragment = document.createDocumentFragment();
     let whitesPlaced = 0;
     for (const note of notes) {
-      const isWhite = WHITE_NOTE_NAMES.has(note.name);
+      const isWhite = !isBlackKey(note);
       const key = document.createElement('li');
       key.className = `key ${isWhite ? 'white' : 'black'}`;
       const button = document.createElement('button');
@@ -142,7 +153,14 @@ export class KeyboardView implements KeyboardViewContract {
       const noteKey = formatNote(note);
       button.dataset.note = noteKey;
       this.noteByKey.set(noteKey, note);
-      if (!playableKeys.has(noteKey)) {
+      if (isBlackKey(note) && !session.halftonesIncluded) {
+        // Deselected black key (REQ-066 AC3): rendered but deactivated —
+        // deliberately distinct from `unavailable` (still tappable → press
+        // shows the REQ-020 AC2 message). Deactivation wins (DD-4): a
+        // disabled button cannot fire the message anyway.
+        button.disabled = true;
+        key.classList.add('deactivated');
+      } else if (!playableKeys.has(noteKey)) {
         key.classList.add('unavailable'); // still tappable → press shows a message (REQ-020 AC2)
       }
       const label = document.createElement('span');

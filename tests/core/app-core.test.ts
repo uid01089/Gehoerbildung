@@ -371,3 +371,119 @@ describe('label toggle (REQ-063)', () => {
     expect(h.view.lastKeyboard().labelsVisible).toBe(true);
   });
 });
+
+describe('halftones toggle (REQ-066, E1–E5)', () => {
+  /** The white tones of the default range F3–F4 (the five blacks are filtered out). */
+  const WHITES = ['F3', 'G3', 'A3', 'H3', 'C4', 'D4', 'E4', 'F4'];
+
+  it('starts with halftones included (AC1, E1)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    expect(h.view.lastHeader().halftonesIncluded).toBe(true);
+    expect(h.view.lastKeyboard().playableNotes).toHaveLength(13);
+  });
+
+  it('filters the blacks out centrally in idle without starting anything (AC2/AC4, E2)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    const unlocksBefore = h.engine.unlockCalls;
+    const headersBefore = h.view.headerSessions.length;
+    const keyboardsBefore = h.view.keyboardSessions.length;
+    h.core.onHalftonesToggled();
+    const header = h.view.lastHeader();
+    expect(header.halftonesIncluded).toBe(false);
+    expect(header.playableNotes.map(formatNote)).toEqual(WHITES);
+    expect(h.view.lastKeyboard().playableNotes.map(formatNote)).toEqual(WHITES);
+    expect(h.engine.playedOrders).toHaveLength(0); // nothing starts in idle
+    expect(h.engine.stopPlaybackCalls).toBe(1); // S4 precedent: every config change stops
+    expect(h.engine.unlockCalls).toBe(unlocksBefore + 1); // checkbox click is a user gesture
+    expect(h.view.headerSessions.length).toBe(headersBefore + 1);
+    expect(h.view.keyboardSessions.length).toBe(keyboardsBefore + 1);
+  });
+
+  it('re-includes the blacks on toggle-on in idle (13 playable, no start)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onHalftonesToggled();
+    h.core.onHalftonesToggled();
+    expect(h.view.lastHeader().halftonesIncluded).toBe(true);
+    expect(h.view.lastKeyboard().playableNotes).toHaveLength(13);
+    expect(h.engine.playedOrders).toHaveLength(0);
+  });
+
+  it('restarts a running game automatically with the white-only pool (AC4, E4)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onGameStart(); // counters 0/1, target F3 (random always 0)
+    h.core.onHalftonesToggled();
+    expect(h.engine.stopPlaybackCalls).toBe(1); // running playback stops
+    const header = h.view.lastHeader();
+    expect(header.game.phase).toBe('firstAttempt'); // auto new game (A-11)
+    expect(header.counters).toEqual({ total: 1, correct: 0 }); // reset via gameStarted
+    expect(header.playableNotes.map(formatNote)).toEqual(WHITES);
+    const lastOrder = h.engine.playedOrders.at(-1);
+    expect(lastOrder).toHaveLength(1);
+    expect(WHITES).toContain(formatNote(lastOrder![0])); // target drawn from whites only
+  });
+
+  it('shows the start guard when the toggle leaves fewer than two playable notes (AC5, E5)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onRangeSelected({ lowestNote: n('C', 4), highestNote: n('Cis', 4) });
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    h.core.onGameStart(); // pool [C4, Cis4] → target C4, counters 0/1
+    expect(h.view.lastHeader().counters).toEqual({ total: 1, correct: 0 });
+    h.core.onHalftonesToggled(); // Cis4 deselected → 1 playable note remains
+    expect(h.view.lastMessage().key).toBe('tooFewPlayableNotes');
+    expect(h.view.lastHeader().game.phase).toBe('idle'); // round ended in free play
+    expect(h.view.lastHeader().counters).toEqual({ total: 1, correct: 0 }); // no reset without gameStarted
+    expect(h.engine.playedOrders).toEqual([[n('C', 4)]]); // no new orders
+  });
+
+  it('lets the running preparation completion apply the filtered pool (idle, no start)', async () => {
+    const h = createHarness();
+    h.core.startSession(); // preparation pending
+    h.core.onHalftonesToggled(); // no second preparation (DD-11)
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    expect(h.engine.requestedRanges).toHaveLength(1); // no re-preparation
+    expect(h.view.lastKeyboard().playableNotes.map(formatNote)).toEqual(WHITES);
+    expect(h.view.lastHeader().startPending).toBe(false);
+    expect(h.view.lastHeader().game.phase).toBe('idle');
+    expect(h.engine.playedOrders).toHaveLength(0);
+  });
+
+  it('resolves a pending start with the filtered pool after the toggle (startPending)', async () => {
+    const h = createHarness();
+    h.core.startSession(); // preparation pending
+    h.core.onGameStart(); // startPending = true
+    h.core.onHalftonesToggled();
+    expect(h.view.lastHeader().startPending).toBe(true); // S7 touches it neither way
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    const header = h.view.lastHeader();
+    expect(header.startPending).toBe(false);
+    expect(header.game.phase).toBe('firstAttempt'); // auto-start from the completion handler
+    expect(header.counters).toEqual({ total: 1, correct: 0 });
+    expect(header.playableNotes.map(formatNote)).toEqual(WHITES);
+    const lastOrder = h.engine.playedOrders.at(-1);
+    expect(WHITES).toContain(formatNote(lastOrder![0]));
+  });
+
+  it('restarts with the full pool when re-included during a round', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onHalftonesToggled(); // whites only (idle)
+    h.core.onGameStart(); // white-only round, target F3
+    expect(h.view.lastHeader().counters).toEqual({ total: 1, correct: 0 });
+    h.core.onHalftonesToggled(); // re-include mid-round
+    const header = h.view.lastHeader();
+    expect(header.halftonesIncluded).toBe(true);
+    expect(header.game.phase).toBe('firstAttempt');
+    expect(header.counters).toEqual({ total: 1, correct: 0 });
+    expect(header.playableNotes).toHaveLength(13); // blacks may become targets again
+    const lastOrder = h.engine.playedOrders.at(-1);
+    expect(enumerateRange(DEFAULT_RANGE).map(formatNote)).toContain(formatNote(lastOrder![0]));
+  });
+});

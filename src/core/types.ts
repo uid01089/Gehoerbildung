@@ -63,6 +63,8 @@ export interface SessionState {
   readonly counters: CounterState;
   readonly playableNotes: readonly Note[];
   readonly labelsVisible: boolean;
+  /** Halftones (black keys) included (REQ-066); default true, not persisted (REQ-056). */
+  readonly halftonesIncluded: boolean;
   readonly startPending: boolean;
 }
 
@@ -102,4 +104,19 @@ export interface AppCore {
   onRangeSelected(range: PitchRange): void;
   /** Label visibility toggle; display-only, not persisted (REQ-063). */
   onLabelsToggled(): void;
+  /**
+   * Halftones toggle (REQ-066, flow S7; flip pattern like onLabelsToggled):
+   * recomputes the playable pool through the central filter (range ∩
+   * available ∩ not-broken ∩ halftones inclusion) and rebuilds the keyboard —
+   * black keys stay rendered but become disabled. A running game ends and a
+   * NEW game starts automatically with the filtered pool (counters reset via
+   * the gameStarted transition, REQ-032 AC2/A-11); running playback stops; a
+   * pending preparation completion recomputes through the same filter. With
+   * fewer than two playable notes the start guard shows a message instead and
+   * counters stay (AC5); in idle nothing starts (AC4). The default state is
+   * included and session-only (REQ-056); the control follows the REQ-063
+   * pattern (AC1) and deactivation stays distinct from load-failure
+   * unavailability (AC2/AC3).
+   */
+  onHalftonesToggled(): void;
 }

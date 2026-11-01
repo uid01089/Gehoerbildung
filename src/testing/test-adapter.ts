@@ -57,7 +57,7 @@ export function setupTestMode(): TestAdapter | null {
   const notes: readonly Note[] = enumerateRange(testRange);
   const catalog: NoteCatalog = {
     availableNotes: () => notes,
-    filePath: (note) => `/assets/${formatNote(note)}.mp3`,
+    filePath: (note) => `${import.meta.env.BASE_URL}assets/${formatNote(note)}.mp3`,
   };
   const playedOrders: string[][] = [];
   const engine = new FakeAudioEngine({

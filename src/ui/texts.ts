@@ -22,6 +22,7 @@ export const abortGameLabel = 'Spiel abbrechen';
 export const rangeControlLabel = 'Tonumfang';
 export const rangeSeparator = '–';
 export const labelsToggleLabel = 'Notennamen zeigen';
+export const halftonesToggleLabel = 'Halbe Noten (schwarze Tasten) einbeziehen';
 
 /** Feedback is a state attribute (DD-4); `none` renders as empty text. */
 export const FEEDBACK_TEXT: Readonly<Record<Feedback, string>> = {

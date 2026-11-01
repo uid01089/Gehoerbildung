@@ -1,6 +1,6 @@
 import { advanceCounters, EMPTY_COUNTERS } from '../domain/counters/counters';
 import { reduceGameState, type GameEvent, type Random } from '../domain/game/game-machine';
-import { formatNote, midiNumber, notesEqual, type Note } from '../domain/music/note';
+import { formatNote, isBlackKey, midiNumber, notesEqual, type Note } from '../domain/music/note';
 import {
   DEFAULT_RANGE,
   enumerateRange,
@@ -34,9 +34,10 @@ function rangesEqual(a: PitchRange, b: PitchRange): boolean {
  * Application core (E7 mediator) implementing the {@link AppCoreContract}:
  * owns the session state, translates UI events into game-machine events,
  * executes machine effects in order, and keeps `playableNotes` as the range
- * intersected with verified-available notes (manifest presence ∩ decode
- * success, DD-7). All dependencies are constructor-injected; state stays
- * private — the UI only ever sees rendered projections.
+ * intersected with verified-available notes and the halftones inclusion
+ * (manifest presence ∩ decode success ∩ halftones toggle, DD-7). All
+ * dependencies are constructor-injected; state stays private — the UI only
+ * ever sees rendered projections.
  */
 export class AppCore implements AppCoreContract {
   private readonly engine: AudioEngine;
@@ -50,6 +51,7 @@ export class AppCore implements AppCoreContract {
     counters: EMPTY_COUNTERS,
     playableNotes: [],
     labelsVisible: true,
+    halftonesIncluded: true, // REQ-066 default: black keys included, session-only (REQ-056)
     startPending: false,
   };
   private preparationRunId = 0;
@@ -167,6 +169,46 @@ export class AppCore implements AppCoreContract {
     this.view.renderKeyboard(this.session);
   }
 
+  /**
+   * Halftones toggle (REQ-066, flow S7, E1–E5; DD-11): mirrors
+   * `onRangeSelected` minus `beginPreparation`. The checkbox click is a user
+   * gesture (unlock, like onRangeSelected); the flip follows the
+   * onLabelsToggled pattern; an open round ends via `gameEnded` (round
+   * interim = free play, DD-6 analogue) and the pool is recomputed through
+   * the central filter. Every applied toggle change stops the running
+   * playback (S4 precedent). When a round was open, a NEW game starts
+   * synchronously with the filtered pool (A-11 — counters reset via the
+   * gameStarted transition) or, with fewer than two playable notes, the
+   * start guard shows its message without a counter reset (E5); in idle
+   * nothing starts (AC4). No preparation is needed: `prepareRange` always
+   * enumerates the full range and the buffer cache keeps every range tone
+   * (AA-7); a running preparation's completion handler recomputes through
+   * the same filter and resolves a pending start with the filtered pool.
+   */
+  onHalftonesToggled(): void {
+    this.engine.unlock(); // checkbox click is a user gesture (like onRangeSelected)
+    this.session = { ...this.session, halftonesIncluded: !this.session.halftonesIncluded };
+    const gameWasActive = this.session.game.phase !== 'idle';
+    if (gameWasActive) {
+      this.dispatch({ kind: 'gameEnded' }); // round interim = free play (DD-6 analogue)
+    }
+    this.session = {
+      ...this.session,
+      playableNotes: this.computePlayableNotes(this.session.range),
+    };
+    this.view.renderHeader(this.session);
+    this.view.renderKeyboard(this.session); // the signature covers the toggle → rebuild
+    this.engine.stopPlayback(); // S4 precedent: every actual configuration change stops
+    if (gameWasActive) {
+      if (this.session.playableNotes.length >= 2) {
+        this.dispatch({ kind: 'gameStarted', notePool: this.session.playableNotes });
+      } else {
+        this.view.showMessage('tooFewPlayableNotes'); // E5: start guard, no counter reset
+        this.view.renderHeader(this.session);
+      }
+    }
+  }
+
   private isPreparationRunning(): boolean {
     return this.preparationRunId !== this.completedPreparationRunId;
   }
@@ -177,7 +219,14 @@ export class AppCore implements AppCoreContract {
   }
 
   private computePlayableNotes(range: PitchRange): readonly Note[] {
+    // Central pool filter (REQ-066 AC2, E2): range ∩ available ∩ not broken ∩
+    // halftones inclusion — the halftones bit applies FIRST so deselected
+    // black keys are never playable anywhere (no free-play sound, never a
+    // target).
     return enumerateRange(range).filter((note) => {
+      if (!this.session.halftonesIncluded && isBlackKey(note)) {
+        return false;
+      }
       const key = formatNote(note);
       return this.availableNoteKeys.has(key) && !this.unavailableNoteKeys.has(key);
     });

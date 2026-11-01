@@ -12,7 +12,7 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { browserName: 'chromium' } }],
   webServer: {
     command: 'npm run dev',
-    url: 'http://localhost:5173',
+    url: 'http://localhost:5173/gehoerbildung/',
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,
   },

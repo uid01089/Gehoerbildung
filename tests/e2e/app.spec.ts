@@ -13,7 +13,7 @@ interface EarTrainingTestAdapter {
   stopCount: number;
 }
 
-const APP_URL = '/?test=1';
+const APP_URL = '/gehoerbildung/?test=1';
 const FEEDBACK_CORRECT = 'Getroffen!';
 const FEEDBACK_MISSED = 'Verfehlt – noch einmal versuchen';
 
@@ -241,6 +241,19 @@ test.describe('session model (REQ-035, REQ-056)', () => {
     await expect(page.locator('#range-upper-select')).toHaveValue('F4');
     await expect(page.locator('#keyboard [data-note]')).toHaveCount(13);
   });
+
+  test('the halftones toggle is session-only: a reload re-checks it (REQ-056, REQ-066 AC1)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    await page.locator('#halftones-toggle').uncheck();
+    await expect(page.locator('[data-note="Fis3"]')).toBeDisabled();
+    await expect(page.locator('#keyboard [data-note]')).toHaveCount(13); // still rendered
+    await page.reload();
+    await expect(page.locator('#halftones-toggle')).toBeChecked(); // default state again
+    await expect(page.locator('#keyboard [data-note]')).toHaveCount(13);
+    await expect(page.locator('[data-note="Fis3"]')).toBeEnabled();
+  });
 });
 
 test.describe('free play (REQ-011, REQ-022, REQ-047 AC1)', () => {
@@ -307,6 +320,103 @@ test.describe('pointer behaviour (REQ-013 AC2, REQ-042)', () => {
     // A second pointerup for the now-untracked pointer fires nothing.
     await key.dispatchEvent('pointerup', touchInit);
     expect((await playedOrders(page)).length - ordersBefore).toBe(3);
+  });
+});
+
+test.describe('halftones toggle (REQ-066, E1–E5)', () => {
+  const BLACKS = ['Fis3', 'Gis3', 'Ais3', 'Cis4', 'Dis4'];
+  const WHITES = ['F3', 'G3', 'A3', 'H3', 'C4', 'D4', 'E4', 'F4'];
+
+  test('default state: checkbox checked with the German label, all 13 keys enabled (AC1)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    await expect(page.locator('#halftones-toggle')).toBeVisible();
+    await expect(page.locator('#halftones-toggle')).toBeChecked();
+    await expect(page.locator('#halftones-toggle-text')).toHaveText(
+      'Halbe Noten (schwarze Tasten) einbeziehen',
+    );
+    await expect(page.locator('#keyboard [data-note]')).toHaveCount(13);
+    await expect(page.locator('#keyboard .key-button:enabled')).toHaveCount(13);
+  });
+
+  test('unchecking disables and dims the black keys while whites stay playable (AC2/AC3)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    await page.locator('#halftones-toggle').uncheck();
+    // Strict per-note locators (`data-note` sits on the key button itself):
+    // each black key must be disabled, and its key element dimmed via the
+    // `deactivated` class while staying rendered (REQ-010 untouched).
+    for (const note of BLACKS) {
+      await expect(page.locator(`[data-note="${note}"]`)).toBeDisabled();
+      await expect(page.locator(`li.key:has([data-note="${note}"])`)).toHaveClass(/deactivated/);
+    }
+    for (const note of WHITES) {
+      await expect(page.locator(`[data-note="${note}"]`)).toBeEnabled();
+    }
+    // A white key still plays in free play (AC2): press + release → one order.
+    const ordersBefore = (await playedOrders(page)).length;
+    await page.click('[data-note="G3"]');
+    expect((await playedOrders(page)).length).toBe(ordersBefore + 1);
+  });
+
+  test('an interaction attempt on a deactivated black key records no playback order (AC3)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    await page.locator('#halftones-toggle').uncheck();
+    const ordersBefore = (await playedOrders(page)).length;
+    const stopsBefore = await stopCount(page);
+    // Native disabled elements dispatch no pointer events — page.mouse.click
+    // at the key's bounding-box center is a REAL interaction attempt without
+    // bypassing the disabled gating (dispatchEvent would bypass it and
+    // page.click would time out on actionability).
+    const blackKey = page.locator('[data-note="Fis3"]');
+    const box = await blackKey.boundingBox();
+    if (!box) {
+      throw new Error('Black key not rendered');
+    }
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    expect((await playedOrders(page)).length).toBe(ordersBefore);
+    expect(await stopCount(page)).toBe(stopsBefore);
+    // No reaction at all (AC3): in particular no REQ-020 message, whose
+    // "file missing" cause would be untruthful for a deselected key.
+    await expect(page.locator('#messages')).toHaveText('');
+  });
+
+  test('toggling mid-round ends the game and starts a new one with the filtered pool (AC4, E4)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page);
+    const wrong = await otherNote(page, target);
+    await page.click(`[data-note="${wrong}"]`);
+    await expect(page.locator('#feedback')).toHaveText(FEEDBACK_MISSED);
+    await page.locator('#halftones-toggle').uncheck();
+    await expect(page.locator('#feedback')).toHaveText(''); // return to free play cleared it
+    await expect(page.locator('#total-counter')).toHaveText('1'); // reset + new round (A-11)
+    for (const note of BLACKS) {
+      await expect(page.locator(`[data-note="${note}"]`)).toBeDisabled();
+    }
+    await expect(page.locator('#game-abort')).toBeEnabled(); // new round is open
+    // The new target comes from the adapter (never hardcode the seeded
+    // sequence) and must be one of the eight whites.
+    const lastOrder = (await playedOrders(page)).at(-1) ?? [];
+    expect(lastOrder[0]).toMatch(/^(F3|G3|A3|H3|C4|D4|E4|F4)$/);
+  });
+
+  test('re-checking re-enables the black keys (AC1)', async ({ page }) => {
+    await page.goto(APP_URL);
+    await page.locator('#halftones-toggle').uncheck();
+    for (const note of BLACKS) {
+      await expect(page.locator(`[data-note="${note}"]`)).toBeDisabled();
+    }
+    await page.locator('#halftones-toggle').check();
+    for (const note of BLACKS) {
+      await expect(page.locator(`[data-note="${note}"]`)).toBeEnabled();
+    }
+    await expect(page.locator('li.key:has([data-note="Fis3"])')).not.toHaveClass(/deactivated/);
   });
 });
 

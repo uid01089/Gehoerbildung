@@ -39,6 +39,7 @@ const handlers: AppViewHandlers = {
   onGameAbort: () => {},
   onRangeSelected: (_range: PitchRange) => {},
   onLabelsToggled: () => {},
+  onHalftonesToggled: () => {},
 };
 
 const view = new AppView(handlers, catalog.availableNotes());
@@ -49,6 +50,7 @@ handlers.onGameStart = () => core.onGameStart();
 handlers.onGameAbort = () => core.onGameAbort();
 handlers.onRangeSelected = (range) => core.onRangeSelected(range);
 handlers.onLabelsToggled = () => core.onLabelsToggled();
+handlers.onHalftonesToggled = () => core.onHalftonesToggled();
 
 core.startSession();
 

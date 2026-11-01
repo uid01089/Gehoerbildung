@@ -268,6 +268,17 @@ body {
   cursor: not-allowed;
 }
 
+/* Deactivated black keys (REQ-066 AC3): rendered but not operable — subtly
+   dimmed, no layout change; deliberately distinct from `unavailable`, which
+   stays tappable for the REQ-020 AC2 message. */
+.key-button:disabled {
+  cursor: not-allowed;
+}
+
+.key.deactivated {
+  opacity: 0.25;
+}
+
 @media (max-width: 520px) {
   #header {
     gap: 6px 12px;

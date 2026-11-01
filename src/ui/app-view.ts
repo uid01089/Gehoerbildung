@@ -19,6 +19,7 @@ export interface AppViewHandlers {
   onGameAbort(): void;
   onRangeSelected(range: PitchRange): void;
   onLabelsToggled(): void;
+  onHalftonesToggled(): void;
 }
 
 function requireElement<T extends HTMLElement>(id: string): T {
@@ -76,6 +77,8 @@ export class AppView implements AppViewContract {
       abortButtonElement: requireElement<HTMLButtonElement>('game-abort'),
       labelsToggleElement: requireElement<HTMLInputElement>('labels-toggle'),
       labelsToggleTextElement: requireElement<HTMLElement>('labels-toggle-text'),
+      halftonesToggleElement: requireElement<HTMLInputElement>('halftones-toggle'),
+      halftonesToggleTextElement: requireElement<HTMLElement>('halftones-toggle-text'),
       availableNotes,
       handlers,
     };

@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   ALL_NOTE_NAMES,
+  BLACK_NOTE_NAMES,
   compareNotes,
   formatNote,
+  isBlackKey,
   midiNumber,
   noteFromMidiNumber,
   notesEqual,
   type Note,
+  type NoteName,
 } from '../../../src/domain/music/note';
 
 describe('midiNumber', () => {
@@ -68,5 +71,32 @@ describe('formatNote', () => {
   it('renders the canonical string form used for file names and DOM keys', () => {
     expect(formatNote({ name: 'Fis', octave: 3 })).toBe('Fis3');
     expect(formatNote({ name: 'H', octave: 4 })).toBe('H4');
+  });
+});
+
+describe('isBlackKey (REQ-066, A-3/AA-1 — single owner of the classification)', () => {
+  it('classifies the five sharp names as black keys', () => {
+    const blacks: readonly NoteName[] = ['Cis', 'Dis', 'Fis', 'Gis', 'Ais'];
+    expect(BLACK_NOTE_NAMES.size).toBe(5);
+    for (const name of blacks) {
+      expect(BLACK_NOTE_NAMES.has(name)).toBe(true);
+      expect(isBlackKey({ name, octave: 3 })).toBe(true);
+      expect(isBlackKey({ name, octave: 4 })).toBe(true);
+    }
+  });
+
+  it('classifies the seven natural names as white keys', () => {
+    const whites: readonly NoteName[] = ['C', 'D', 'E', 'F', 'G', 'A', 'H'];
+    for (const name of whites) {
+      expect(BLACK_NOTE_NAMES.has(name)).toBe(false);
+      expect(isBlackKey({ name, octave: 3 })).toBe(false);
+      expect(isBlackKey({ name, octave: 4 })).toBe(false);
+    }
+  });
+
+  it('keeps every of the twelve note names classified exactly once', () => {
+    const classified = ALL_NOTE_NAMES.filter((name) => BLACK_NOTE_NAMES.has(name));
+    expect(classified).toHaveLength(5); // 5 black + 7 white = 12
+    expect(BLACK_NOTE_NAMES.has('H')).toBe(false); // H = B natural, a white key
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatNote, midiNumber, type Note } from '../../../src/domain/music/note';
+import { formatNote, isBlackKey, midiNumber, type Note } from '../../../src/domain/music/note';
 import { DEFAULT_RANGE, enumerateRange } from '../../../src/domain/music/pitch-range';
 import {
   reduceGameState,
@@ -261,5 +261,22 @@ describe('target drawing (REQ-044 AC2)', () => {
       alwaysFirst,
     );
     expect(advanced.state.phase === 'firstAttempt' && advanced.state.notePool).toBe(POOL);
+  });
+});
+
+describe('white-only note pool (REQ-066, DD-7 — the machine stays unchanged)', () => {
+  it('draws targets exclusively from the pool and stores the pool verbatim', () => {
+    const whitePool: readonly Note[] = POOL.filter((note) => !isBlackKey(note));
+    expect(whitePool).toHaveLength(8);
+    let transition = startGame(whitePool, alwaysFirst);
+    let state = transition.state;
+    for (let round = 0; round < 10; round += 1) {
+      // The pool is stored verbatim (identity), never re-derived (DD-7).
+      expect(state.phase === 'firstAttempt' && state.notePool).toBe(whitePool);
+      const target = state.phase === 'firstAttempt' ? state.targetNote : null!;
+      expect(whitePool).toContainEqual(target); // black targets remain impossible
+      transition = reduceGameState(state, { kind: 'attempt', note: target }, alwaysFirst);
+      state = transition.state;
+    }
   });
 });
