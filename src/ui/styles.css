@@ -197,6 +197,8 @@ body {
   list-style: none;
   user-select: none;
   -webkit-user-select: none;
+  /* iOS: suppress the long-press copy callout on the note-name labels. */
+  -webkit-touch-callout: none;
 }
 
 /* White keys: equal share, never below the 44 px minimum. */
