@@ -38,6 +38,7 @@
           ></label>
           <button id="game-start" type="button"></button>
           <button id="game-abort" type="button" disabled></button>
+          <button id="statistics-toggle" type="button"></button>
           <label id="labels-toggle-label" class="control-label"
             ><input type="checkbox" id="labels-toggle" checked />
             <span id="labels-toggle-text"></span
@@ -48,6 +49,27 @@
       <div id="keyboard-area">
         <ol id="keyboard"></ol>
       </div>
+      <section id="statistics-view" hidden>
+        <div id="statistics-head">
+          <h2 id="statistics-title"></h2>
+          <button id="statistics-back" type="button"></button>
+          <button id="statistics-clear" type="button"></button>
+          <div id="statistics-confirm" hidden>
+            <button id="statistics-clear-confirm" type="button"></button>
+            <button id="statistics-clear-cancel" type="button"></button>
+          </div>
+        </div>
+        <p id="statistics-empty" hidden></p>
+        <div id="statistics-legend">
+          <span class="legend-item"
+            ><span class="legend-marker legend-correct"></span><span id="legend-correct-text"></span
+          ></span>
+          <span class="legend-item"
+            ><span class="legend-marker legend-total"></span><span id="legend-total-text"></span
+          ></span>
+        </div>
+        <div id="statistics-chart" role="group"></div>
+      </section>
     </main>
     <script type="module" src="/src/main.ts"></script>
   </body>

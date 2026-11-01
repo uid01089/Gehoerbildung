@@ -3,7 +3,14 @@ import { AppCore, type AppCoreDependencies } from '../../src/core/app-core';
 import type { NoteCatalog } from '../../src/core/types';
 import { formatNote, type Note, type NoteName } from '../../src/domain/music/note';
 import { DEFAULT_RANGE, enumerateRange, type PitchRange } from '../../src/domain/music/pitch-range';
-import { FakeAppView, FakeAudioEngine, flushAsync } from './fakes';
+import { EMPTY_STATISTICS, recordStatisticsEvent } from '../../src/domain/statistics/statistics';
+import {
+  FakeAppView,
+  FakeAudioEngine,
+  createFakeClock,
+  FakeStatisticsStore,
+  flushAsync,
+} from './fakes';
 
 const n = (name: NoteName, octave: number): Note => ({ name, octave });
 
@@ -485,5 +492,248 @@ describe('halftones toggle (REQ-066, E1–E5)', () => {
     expect(header.playableNotes).toHaveLength(13); // blacks may become targets again
     const lastOrder = h.engine.playedOrders.at(-1);
     expect(enumerateRange(DEFAULT_RANGE).map(formatNote)).toContain(formatNote(lastOrder![0]));
+  });
+});
+
+interface StatisticsHarness {
+  core: AppCore;
+  engine: FakeAudioEngine;
+  view: FakeAppView;
+  store: FakeStatisticsStore;
+  clock: ReturnType<typeof createFakeClock>;
+}
+
+function createStatisticsHarness(): StatisticsHarness {
+  const engine = new FakeAudioEngine();
+  const view = new FakeAppView();
+  const store = new FakeStatisticsStore();
+  const clock = createFakeClock(); // fixed instant: 2026-11-01 15:00 local
+  const catalog: NoteCatalog = {
+    availableNotes: () => CATALOG_NOTES,
+    filePath: (note) => `/assets/${formatNote(note)}.mp3`,
+  };
+  const dependencies: AppCoreDependencies = {
+    catalog,
+    engine,
+    view,
+    random: () => 0,
+    statisticsStore: store,
+    clock,
+  };
+  return { core: new AppCore(dependencies), engine, view, store, clock };
+}
+
+describe('S8 — statistics writes (REQ-069 AC1, F6)', () => {
+  it('persists after each counter change: first-attempt hit → correct, retry hit → total only', async () => {
+    const h = createStatisticsHarness();
+    await startReadySession(h);
+    h.core.onGameStart(); // roundStarted → total 1 (target F3)
+    expect(h.store.saveCalls).toHaveLength(1);
+    expect([...h.store.saveCalls[0].days.values()]).toEqual([
+      { dateKey: '2026-11-01', total: 1, correct: 0 },
+    ]);
+    h.core.onKeyPress(g3); // wrong attempt: pressed tone only, NO counter event
+    expect(h.store.saveCalls).toHaveLength(1); // no write for misses (A-5)
+    h.core.onKeyPress(f3); // RETRY hit: no roundCorrect (A-10) — total only
+    expect(h.store.saveCalls).toHaveLength(2);
+    expect([...h.store.saveCalls[1].days.values()]).toEqual([
+      { dateKey: '2026-11-01', total: 2, correct: 0 },
+    ]);
+    h.core.onKeyPress(fis3); // FIRST-attempt hit of the follow-up round (target Fis3): roundCorrect
+    expect(h.store.saveCalls).toHaveLength(3);
+    expect([...h.store.saveCalls[2].days.values()]).toEqual([
+      { dateKey: '2026-11-01', total: 3, correct: 1 },
+    ]);
+  });
+
+  it('writes nothing in free play and on counter resets across game restarts', async () => {
+    const h = createStatisticsHarness();
+    await startReadySession(h);
+    h.core.onKeyPress(g3); // free play: playNotes only (DD-3)
+    expect(h.store.saveCalls).toHaveLength(0);
+    h.core.onGameStart(); // countersReset + roundStarted → ONE write for the round
+    const writesAfterStart = h.store.saveCalls.length;
+    expect(writesAfterStart).toBe(1);
+    h.core.onGameStart(); // restart: countersReset again (no write) + roundStarted (write)
+    expect(h.store.saveCalls).toHaveLength(2);
+  });
+
+  it('uses the injected clock and attributes a round to its START day across midnight', async () => {
+    const h = createStatisticsHarness();
+    await startReadySession(h);
+    h.core.onGameStart(); // 2026-11-01 15:00 → the round belongs to 2026-11-01 (target F3)
+    h.clock.set(new Date(2026, 10, 2, 0, 30, 0)); // midnight passed, round still open
+    h.core.onKeyPress(f3); // FIRST-attempt hit: roundCorrect lands on the START day
+    expect(h.store.saveCalls).toHaveLength(2);
+    expect(h.store.saveCalls[1].days.get('2026-11-01')).toEqual({
+      dateKey: '2026-11-01',
+      total: 1,
+      correct: 1,
+    });
+    expect(h.store.saveCalls[1].days.get('2026-11-02')).toEqual({
+      dateKey: '2026-11-02',
+      total: 1, // the follow-up round starts on the new day
+      correct: 0,
+    });
+  });
+
+  it('reports a save failure at most once per session and keeps the session history (DD-15)', async () => {
+    const h = createStatisticsHarness();
+    await startReadySession(h);
+    h.store.failNextSave = true;
+    h.core.onGameStart(); // save fails
+    expect(h.view.lastMessage().key).toBe('statisticsSaveFailed');
+    expect(h.view.lastHeader().statistics.days.get('2026-11-01')).toEqual({
+      dateKey: '2026-11-01',
+      total: 1,
+      correct: 0,
+    }); // session state stays truthful for the session
+    h.store.failNextSave = true;
+    h.core.onKeyPress(g3);
+    h.core.onKeyPress(f3); // another failing save
+    expect(
+      h.view.messages.filter((message) => message.key === 'statisticsSaveFailed'),
+    ).toHaveLength(1); // DD-15: max. 1×/Sitzung
+    expect(h.view.lastHeader().game.phase).toBe('firstAttempt'); // game unaffected
+  });
+
+  it('updates the open statistics view when a write happens (S8 render path)', async () => {
+    const h = createStatisticsHarness();
+    await startReadySession(h);
+    h.core.onStatisticsToggled();
+    const statisticsRendersBefore = h.view.statisticsSessions.length;
+    h.core.onGameStart();
+    expect(h.view.statisticsSessions.length).toBe(statisticsRendersBefore + 1);
+    expect(h.view.lastStatistics().statistics.days.get('2026-11-01')?.total).toBe(1);
+  });
+});
+
+describe('S5 statistics load (REQ-069 AC2)', () => {
+  it('prunes the history to the 30-day window at load and save (F3, Nutzerentscheid 2026-11-01)', async () => {
+    const h = createStatisticsHarness();
+    let old = recordStatisticsEvent(EMPTY_STATISTICS, '2026-09-22', 'roundStarted'); // ~40 days back
+    old = recordStatisticsEvent(old, '2026-10-31', 'roundStarted');
+    h.store.save(old);
+    h.core.startSession();
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    const header = h.view.lastHeader();
+    expect(header.statistics.days.has('2026-09-22')).toBe(false); // outside the window
+    expect(header.statistics.days.has('2026-10-31')).toBe(true);
+    h.core.onGameStart(); // write today → the save prunes again
+    expect([...h.store.saveCalls.at(-1)!.days.keys()]).toEqual(['2026-10-31', '2026-11-01']);
+  });
+
+  it('loads the stored history at session start', async () => {
+    const h = createStatisticsHarness();
+    let seeded = recordStatisticsEvent(EMPTY_STATISTICS, '2026-10-31', 'roundStarted'); // 1 total
+    seeded = recordStatisticsEvent(seeded, '2026-10-31', 'roundCorrect'); // 1 total, 1 correct
+    h.store.save(seeded);
+    h.core.startSession();
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    const header = h.view.lastHeader();
+    expect(header.statistics.days.get('2026-10-31')).toEqual({
+      dateKey: '2026-10-31',
+      total: 1,
+      correct: 1,
+    });
+    expect(header.counters).toEqual({ total: 0, correct: 0 }); // session counters stay zero
+  });
+
+  it('treats a load failure as an empty history and reports once (DD-15)', async () => {
+    const h = createStatisticsHarness();
+    h.store.failLoads = true;
+    h.core.startSession();
+    expect(h.view.lastMessage().key).toBe('statisticsSaveFailed');
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    expect(h.view.lastHeader().statistics.days.size).toBe(0);
+    expect(h.view.lastHeader().game.phase).toBe('idle'); // game unaffected
+  });
+});
+
+describe('S9 — statistics view toggle (REQ-067, E11)', () => {
+  it('opens and closes the view without touching game, counters or keyboard DOM', async () => {
+    const h = createStatisticsHarness();
+    await startReadySession(h);
+    h.core.onGameStart(); // open round: counters 0/1, target F3
+    const keyboardRendersBefore = h.view.keyboardSessions.length;
+    h.core.onStatisticsToggled();
+    const openState = h.view.lastStatistics();
+    expect(openState.statisticsVisible).toBe(true);
+    expect(openState.game.phase).toBe('firstAttempt'); // round stays open (AC2)
+    expect(openState.counters).toEqual({ total: 1, correct: 0 });
+    h.core.onStatisticsBack();
+    const closedState = h.view.lastStatistics();
+    expect(closedState.statisticsVisible).toBe(false);
+    expect(closedState.game.phase).toBe('firstAttempt'); // still open after returning
+    expect(closedState.counters).toEqual({ total: 1, correct: 0 });
+    expect(h.view.keyboardSessions.length).toBe(keyboardRendersBefore); // no rebuild (S9)
+    // The machine never received an event: the round still expects F3.
+    h.core.onKeyPress(f3);
+    expect(h.view.lastHeader().counters).toEqual({ total: 2, correct: 1 }); // A-10 hit
+  });
+});
+
+describe('S10 — statistics delete (REQ-070, DD-14)', () => {
+  it('only clears after the inline confirmation; cancel clears nothing', async () => {
+    const h = createStatisticsHarness();
+    await startReadySession(h);
+    h.core.onGameStart();
+    h.core.onKeyPress(f3); // history: 2 total, 1 correct
+    h.core.onStatisticsToggled();
+    h.core.onStatisticsClearRequested();
+    expect(h.view.lastStatistics().statisticsClearPending).toBe(true);
+    expect(h.store.clearCalls).toBe(0); // nothing deleted yet (AC1)
+    h.core.onStatisticsClearCancelled();
+    expect(h.view.lastStatistics().statisticsClearPending).toBe(false);
+    expect(h.store.clearCalls).toBe(0);
+    expect(h.view.lastStatistics().statistics.days.size).toBe(1); // history intact
+    h.core.onStatisticsClearRequested();
+    h.core.onStatisticsClearConfirmed();
+    expect(h.store.clearCalls).toBe(1);
+    expect(h.view.lastStatistics().statistics.days.size).toBe(0); // empty view (AC3)
+    expect(h.view.lastStatistics().statisticsClearPending).toBe(false);
+    // Session counters and game state stay untouched (AC4).
+    expect(h.view.lastStatistics().counters).toEqual({ total: 2, correct: 1 });
+    expect(h.view.lastStatistics().game.phase).toBe('firstAttempt');
+  });
+
+  it('keeps the history and reports once when the clear fails (DD-15)', async () => {
+    const h = createStatisticsHarness();
+    await startReadySession(h);
+    h.core.onGameStart();
+    h.core.onStatisticsToggled();
+    h.store.failClear = true;
+    h.core.onStatisticsClearRequested();
+    h.core.onStatisticsClearConfirmed();
+    expect(h.view.lastMessage().key).toBe('statisticsSaveFailed');
+    expect(h.view.lastStatistics().statistics.days.size).toBe(1); // history untouched
+    expect(h.view.lastStatistics().statisticsClearPending).toBe(true); // confirmation stays open
+    expect(
+      h.view.messages.filter((message) => message.key === 'statisticsSaveFailed'),
+    ).toHaveLength(1);
+  });
+
+  it('backfills the cleared start day on the next first-attempt hit (§11 case 20, REQ-050)', async () => {
+    const h = createStatisticsHarness();
+    await startReadySession(h);
+    h.core.onGameStart(); // round started on 2026-11-01 (target F3)
+    h.core.onStatisticsToggled();
+    h.core.onStatisticsClearRequested();
+    h.core.onStatisticsClearConfirmed(); // history emptied, round stays open (AC4)
+    expect(h.view.lastStatistics().statistics.days.size).toBe(0);
+    h.core.onStatisticsBack();
+    h.core.onKeyPress(f3); // FIRST-attempt hit AFTER the clear
+    expect(h.view.lastHeader().counters).toEqual({ total: 2, correct: 1 }); // session counters truthful
+    const day = h.view.lastHeader().statistics.days.get('2026-11-01');
+    // Backfilled start (1) + roundCorrect + the follow-up round's start (2).
+    expect(day).toEqual({ dateKey: '2026-11-01', total: 2, correct: 1 });
+    expect(h.store.saveCalls.at(-1)?.days.get('2026-11-01')).toEqual({
+      dateKey: '2026-11-01',
+      total: 2,
+      correct: 1,
+    }); // persisted without a throw (C1 regression guard)
   });
 });

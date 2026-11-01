@@ -10,9 +10,11 @@ import type {
   AppCore as AppCoreContract,
   AudioEngine,
   NoteCatalog as NoteCatalogContract,
+  StatisticsStore,
 } from './core/types';
 import { WebAudioEngine } from './infrastructure/audio-engine';
 import { NoteCatalog } from './infrastructure/note-catalog';
+import { InMemoryStatisticsStore, LocalStatisticsStore } from './infrastructure/statistics-storage';
 import { noteManifest } from './infrastructure/generated-note-manifest';
 import { setupTestMode } from './testing/test-adapter';
 import { AppView, type AppViewHandlers } from './ui/app-view';
@@ -28,6 +30,26 @@ const engine: AudioEngine = testMode ? testMode.engine : new WebAudioEngine(cata
 const random: Random = testMode ? testMode.random : Math.random;
 
 /**
+ * DD-15 boot guard: even READING `window.localStorage` can throw in browsers
+ * that block storage entirely — without this guard the whole app would fail
+ * to boot. The fallback keeps the game fully playable; only the statistics
+ * history is session-local in that case (REQ-069 AC4), which is reported
+ * once after the session starts.
+ */
+let storageUnavailable = false;
+
+function createStatisticsStore(): StatisticsStore {
+  try {
+    return new LocalStatisticsStore(window.localStorage);
+  } catch {
+    storageUnavailable = true;
+    return new InMemoryStatisticsStore();
+  }
+}
+
+const statisticsStore: StatisticsStore = createStatisticsStore();
+
+/**
  * Late-bound handler container: the views are constructed first (they need DOM
  * and the catalog notes) and call these properties at event time; the
  * properties are redirected to the AppCore as soon as it exists (§3.3).
@@ -40,10 +62,22 @@ const handlers: AppViewHandlers = {
   onRangeSelected: (_range: PitchRange) => {},
   onLabelsToggled: () => {},
   onHalftonesToggled: () => {},
+  onStatisticsToggled: () => {},
+  onStatisticsBack: () => {},
+  onStatisticsClearRequested: () => {},
+  onStatisticsClearConfirmed: () => {},
+  onStatisticsClearCancelled: () => {},
 };
 
 const view = new AppView(handlers, catalog.availableNotes());
-const core: AppCoreContract = new AppCore({ catalog, engine, view, random });
+const core: AppCoreContract = new AppCore({
+  catalog,
+  engine,
+  view,
+  random,
+  statisticsStore,
+  clock: () => new Date(),
+});
 handlers.onKeyPress = (note) => core.onKeyPress(note);
 handlers.onKeyRelease = () => core.onKeyRelease();
 handlers.onGameStart = () => core.onGameStart();
@@ -51,8 +85,19 @@ handlers.onGameAbort = () => core.onGameAbort();
 handlers.onRangeSelected = (range) => core.onRangeSelected(range);
 handlers.onLabelsToggled = () => core.onLabelsToggled();
 handlers.onHalftonesToggled = () => core.onHalftonesToggled();
+handlers.onStatisticsToggled = () => core.onStatisticsToggled();
+handlers.onStatisticsBack = () => core.onStatisticsBack();
+handlers.onStatisticsClearRequested = () => core.onStatisticsClearRequested();
+handlers.onStatisticsClearConfirmed = () => core.onStatisticsClearConfirmed();
+handlers.onStatisticsClearCancelled = () => core.onStatisticsClearCancelled();
 
 core.startSession();
+
+// REQ-069 AC4 (NFR-007): storage fully blocked — the history will not survive
+// a reload in this session; the user gets one clear notice, the game runs on.
+if (storageUnavailable) {
+  view.showMessage('statisticsSaveFailed');
+}
 
 // PWA registration (REQ-002) — build artifact only, no application logic.
 registerSW();

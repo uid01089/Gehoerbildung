@@ -23,6 +23,19 @@ export const rangeControlLabel = 'Tonumfang';
 export const rangeSeparator = '–';
 export const labelsToggleLabel = 'Notennamen zeigen';
 export const halftonesToggleLabel = 'Halbe Noten (schwarze Tasten) einbeziehen';
+export const statisticsToggleLabel = 'Statistik';
+export const statisticsTitle = 'Statistik';
+export const statisticsBackLabel = 'Zurück';
+export const statisticsClearLabel = 'Statistik-Daten löschen';
+export const statisticsClearConfirmLabel = 'Löschen bestätigen';
+export const statisticsClearCancelLabel = 'Abbrechen';
+export const statisticsChartAriaLabel = 'Fortschritt der Gehörbildung';
+export const statisticsCorrectBarLabel = 'richtig erkannt';
+export const statisticsTotalBarLabel = 'insgesamt';
+export const statisticsWeekShortLabel = 'KW';
+export const statisticsWeekAriaLabel = 'Kalenderwoche';
+export const statisticsEmptyText =
+  'Noch keine Statistik vorhanden – spiele ein paar Runden, um deinen Fortschritt zu sehen.';
 
 /** Feedback is a state attribute (DD-4); `none` renders as empty text. */
 export const FEEDBACK_TEXT: Readonly<Record<Feedback, string>> = {
@@ -43,6 +56,8 @@ const MESSAGE_FORMATTERS: Readonly<Record<MessageKey, (note?: Note) => string>> 
     'Das Spiel wurde abgebrochen: Der Zielton kann nicht abgespielt werden.',
   tooFewPlayableNotes: () =>
     'Im gewählten Tonumfang sind weniger als zwei Töne abspielbar – das Spiel kann nicht gestartet werden.',
+  statisticsSaveFailed: () =>
+    'Die Statistik-Daten konnten nicht gespeichert oder gelesen werden – das Spiel läuft unverändert weiter.',
 };
 
 /** Resolves one message key to its German wording, naming the cause (NFR-007). */

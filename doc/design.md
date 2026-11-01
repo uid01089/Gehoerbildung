@@ -1,11 +1,11 @@
 # Design — Gehörbildungs-App
 
-|             |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Version** | 0.6                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
-| **Datum**   | 2026-10-31                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
-| **Status**  | Entwurf — zur Freigabe vorgelegt (Nutzerwunsch 2026-10-31: Halbtöne-Umschalter REQ-066 — eingearbeitet; v0.5 hatte Abbrechen-Knopf REQ-064 und Halten/Loslassen im freien Spiel REQ-065 verarbeitet, v0.4 den Nutzerentscheid zur Tastenton-Priorität REQ-042)                                                                                                                                                                                                                                                                                                                                                                                  |
-| **Basis**   | `doc/requirements.md` v0.6 und `doc/architecture.md` v0.7 (freigegeben). Die Architektur-Entscheidungen D1–D5 (Vanilla TypeScript + Vite, PWA mit Precache-SW, Vitest + Playwright, Standard-Tonumfang F3–F4, keine fertige Library E9) werden als verbindlich übernommen; die Nutzerentscheidungen D1–D10 (requirements.md §3.3: Abbrechen-Knopf, Halten/Loslassen im freien Spiel, Monophonie ohne Polyphonie) und die Entscheidungen E1–E8 (requirements.md §3.4: Halbtöne-Umschalter REQ-066 — Checkbox, zentrale Pool-Filterung, dargestellt-aber-deaktiviert, Konfigurationswechsel-Semantik wie REQ-032/A-11) als Arbeitsentscheidungen. |
+|             |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Version** | 0.8                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| **Datum**   | 2026-11-01                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| **Status**  | Entwurf — zur Freigabe vorgelegt (Nutzerentscheid 2026-11-01: Wochenansicht, 30-Tage-Fenster, localStorage bestätigt — eingearbeitet, requirements.md §3.6 G1–G4; der Nutzerwunsch 2026-11-01 REQ-067–070 war in v0.7 eingearbeitet; v0.6 hatte den Halbtöne-Umschalter REQ-066 verarbeitet, v0.5 Abbrechen-Knopf REQ-064 und Halten/Loslassen im freien Spiel REQ-065, v0.4 den Nutzerentscheid zur Tastenton-Priorität REQ-042)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
+| **Basis**   | `doc/requirements.md` v0.8 und `doc/architecture.md` v0.9 (freigegeben). Die Architektur-Entscheidungen D1–D5 (Vanilla TypeScript + Vite, PWA mit Precache-SW, Vitest + Playwright, Standard-Tonumfang F3–F4, keine fertige Library E9) werden als verbindlich übernommen; die Nutzerentscheidungen D1–D10 (requirements.md §3.3: Abbrechen-Knopf, Halten/Loslassen im freien Spiel, Monophonie ohne Polyphonie), die Entscheidungen E1–E8 (requirements.md §3.4: Halbtöne-Umschalter REQ-066) und die Entscheidungen F1–F8 (requirements.md §3.5, Nutzerwunsch 2026-11-01: Statistik REQ-067–070 — eigene Ansicht statt Popup F1, Tages-Balkendiagramm F2, unbegrenzte Historie aufsteigend F3, Löschen mit Bestätigung F4, localStorage F5, Schreiben nach jeder Zähler-Änderung F6, Leeransicht F7, Tests gemäß §12 F8) sowie der Nutzerentscheid G1–G4 (§3.6: integrierte Ansicht bestätigt, Wochenansicht je ISO-8601-Kalenderwoche, 30-Tage-Fenster mit Pruning, localStorage bestätigt) und die Architektur-Entscheidungen E10–E13 (localStorage mit Schema-Version, eigene Ansicht statt Popup, DOM/SVG statt Chart-Library, Wochenansicht mit Fenster) als Arbeitsentscheidungen. |
 
 ---
 
@@ -13,11 +13,12 @@
 
 Dieses Dokument konkretisiert die Architektur auf Code-Ebene (architecture.md §15):
 Modul-/Dateiaufteilung, Wertetypen, Spiel-Zustandsmaschine, Audio-Engine-Vertrag,
-Konkurrenz-/Abbruch-Regeln, Zählermodell, UI-Struktur sowie die offenen
-Konstanten-Entscheidungen **OF-A-2** (Pausenlänge) und **OF-A-4**
-(Lazy-Dekodierungs-Schwellwert). Es erfindet kein neues Verhalten; alle
-Präzisierungen gegenüber der Architektur sind als **DD-Entscheidungen** (§10)
-markiert und im Sync-Abschnitt (§14) verzeichnet.
+Konkurrenz-/Abbruch-Regeln, Zähler- und Statistik-Modell (Tageswerte, Speicher-
+Vertrag, Ansicht), UI-Struktur sowie die offenen Konstanten-Entscheidungen
+**OF-A-2** (Pausenlänge) und **OF-A-4** (Lazy-Dekodierungs-Schwellwert). Es
+erfindet kein neues Verhalten; alle Präzisierungen gegenüber der Architektur
+sind als **DD-Entscheidungen** (§10) markiert und im Sync-Abschnitt (§14)
+verzeichnet.
 
 Die Typskizzen sind TypeScript-Skizzen (keine kompilierfähige Norm):
 Signaturen und Struktur sind verbindlich, Detailnamen können bei der
@@ -40,8 +41,9 @@ die Prosa dieses Dokuments. Dateinamen in kebab-case.
   sind zuerst definiert; Interna sind austauschbar.
 - **Reine Transformationen getrennt von I/O:** Domäne (GameMachine, PitchRange,
   Counters) ist DOM-, Audio- und Timer-frei; Effekte sind sichtbarer Teil der API.
-- **Abhängigkeiten injizieren:** Zufall, Audio-Engine, Views und Katalog sind
-  Konstruktor-/Funktionsparameter — keine Globals, keine Service-Locators.
+- **Abhängigkeiten injizieren:** Zufall, Uhr, Audio-Engine, Statistik-Speicher,
+  Views und Katalog sind Konstruktor-/Funktionsparameter — keine Globals,
+  keine Service-Locators.
 - **Ein Owner pro State-Anteil:** Der Sitzungszustand (`SessionState`) hat
   genau einen Owner je Feld (§7); abgeleitete Werte (MIDI-Nummer, Quote,
   Button-Label) werden nicht doppelt gespeichert.
@@ -69,8 +71,8 @@ Gehoerbildung/
 │  ├─ main.ts                        EINSTIEGSPUNKT: Kompositionswurzel — baut Katalog, Engine,
 │  │                                 Domäne, Kern und Views zusammen, startet die Sitzung (S5)
 │  ├─ core/
-│  │  ├─ types.ts                    Verträge (DI-Grenzen): AudioEngine · AppView · AppCore ·
-│  │  │                              MessageKey · SessionState
+│  │  ├─ types.ts                    Verträge (DI-Grenzen): AudioEngine · StatisticsStore ·
+│  │  │                              AppView · AppCore · MessageKey · SessionState
 │  │  └─ app-core.ts                 AppCore-Klasse: Orchestrierung — UI-Ereignisse → Domäne → Effekte (E7)
 │  ├─ domain/                        REIN: kein DOM, kein Audio, keine Timer, kein Storage
 │  │  ├─ music/
@@ -78,21 +80,29 @@ Gehoerbildung/
 │  │  │  └─ pitch-range.ts           PitchRange · validateRange · enumerateRange · DEFAULT_RANGE
 │  │  ├─ game/
 │  │  │  └─ game-machine.ts          GameState · GameEvent · GameEffect · reduceGameState
-│  │  └─ counters/
-│  │     └─ counters.ts              CounterState · advanceCounters · accuracyPercentage
+│  │  ├─ counters/
+│  │  │  └─ counters.ts              CounterState · advanceCounters · accuracyPercentage
+│  │  └─ statistics/
+│  │     └─ statistics.ts            StatisticsDay · localDateKey · recordStatisticsEvent ·
+│  │                                 sortDays (§5.1) — rein, keine I/O
 │  ├─ infrastructure/
 │  │  ├─ audio-engine.ts             WebAudioEngine — implementiert den AudioEngine-Vertrag
-│  │  └─ note-catalog.ts             NoteCatalog-Klasse — Manifest-Zugriff, Dateipfade (Konvention REQ-021)
+│  │  ├─ note-catalog.ts             NoteCatalog-Klasse — Manifest-Zugriff, Dateipfade (Konvention REQ-021)
+│  │  └─ statistics-storage.ts       LocalStatisticsStore — implementiert den StatisticsStore-
+│  │                                 Vertrag über localStorage (Einziger localStorage-Kenner, §5.2)
 │  └─ ui/
 │     ├─ texts.ts                    ZENTRALE deutsche UI-Strings/Meldungen (REQ-060, NFR-007)
 │     ├─ app-view.ts                 AppView-Klasse (implementiert AppView), Teil-View-Klassen zusammenführen
 │     ├─ keyboard-view.ts            KeyboardView-Klasse: Klaviatur-DOM + Pointer-Eingabe (REQ-010/012/013, REQ-061/062)
-│     ├─ controls-view.ts            ControlsView-Klasse: Tonumfang-Selects, Spielstart-Button, Abbruch-Button, Halbtöne-Umschalter, Beschriftungs-Toggle
+│     ├─ controls-view.ts            ControlsView-Klasse: Tonumfang-Selects, Spielstart-Button, Abbruch-Button, Halbtöne-Umschalter, Beschriftungs-Toggle, Statistik-Knopf
+│     ├─ statistics-view.ts          StatisticsView-Klasse: Statistik-Ansicht mit Balkendiagramm,
+│     │                              Rückkehr- und Löschen-Knopf (REQ-067/068/070, §9.5)
 │     └─ status-view.ts              StatusView-Klasse: Zähler/Quote/Feedback-Zeile, Meldungsbereich (REQ-052/053)
-├─ index.html                        statisches Gerüst: Kopfzeile, Meldungsbereich, Tastaturbereich
+├─ index.html                        statisches Gerüst: Kopfzeile, Meldungsbereich, Tastaturbereich,
+│                                    Statistik-Ansicht-Bereich (§9.1)
 ├─ tests/
 │  ├─ domain/…                       Vitest (rein, DOM-frei)
-│  ├─ core/…                         Vitest mit FakeAudioEngine/FakeAppView (DOM-frei)
+│  ├─ core/…                         Vitest mit FakeAudioEngine/FakeAppView/FakeStatisticsStore/FakeClock (DOM-frei)
 │  └─ e2e/…                          Playwright-Spezifikationen
 ├─ vite.config.ts                    Vite + vite-plugin-pwa (Precache, D2/E6), publicDir: 'public'
 └─ package.json                      Skripte: dev, build (inkl. Manifest), test (Vitest), e2e (Playwright)
@@ -105,25 +115,27 @@ flowchart TD
     MAIN["main.ts — Kompositionswurzel: baut alle Module zusammen, startet die Sitzung"]
 
     subgraph UI["ui/ — Präsentation (kein eigener Fachzustand)"]
-        VIEWS["app-view · keyboard-view · controls-view · status-view"]
+        VIEWS["app-view · keyboard-view · controls-view · status-view · statistics-view"]
         TEXTS["texts.ts — zentrale deutsche UI-Strings/Meldungen"]
     end
 
     subgraph CORE["core/"]
         APPCORE["app-core.ts — AppCore: Orchestrierung, Effektausführung"]
-        TYPES["types.ts — Verträge: AudioEngine · AppView · MessageKey · SessionState"]
+        TYPES["types.ts — Verträge: AudioEngine · StatisticsStore · AppView · MessageKey · SessionState"]
     end
 
-    subgraph DOMAIN["domain/ — rein: kein DOM, kein Audio, keine Timer"]
+    subgraph DOMAIN["domain/ — rein: kein DOM, kein Audio, keine Timer, kein Storage"]
         GAME["game-machine.ts — reduceGameState"]
         MUSIC["music/ — Note · PitchRange · DEFAULT_RANGE"]
         COUNTERS["counters.ts — CounterState · advanceCounters · accuracyPercentage"]
+        STATISTICS["statistics.ts — StatisticsDay · localDateKey · recordStatisticsEvent · sortDays"]
     end
 
     subgraph INFRA["infrastructure/"]
         ENGINE["audio-engine.ts — WebAudioEngine"]
         CATALOG["note-catalog.ts — NoteCatalog"]
         MANIFEST["NoteManifest — Build-generiert"]
+        STORAGE["statistics-storage.ts — LocalStatisticsStore (localStorage, E10)"]
     end
 
     MAIN --> UI
@@ -133,12 +145,15 @@ flowchart TD
 
     APPCORE -->|"reduceGameState"| GAME
     APPCORE --> COUNTERS
+    APPCORE -->|"recordStatisticsEvent · sortDays"| STATISTICS
     APPCORE -->|"Fachwerte"| MUSIC
+    APPCORE -->|"load · save · clear (StatisticsStore-Vertrag)"| STORAGE
     APPCORE -->|"Ereignisse · render-Aufrufe"| VIEWS
-    VIEWS -->|"Handler: onKeyPress · onKeyRelease · onGameStart · onGameAbort · onRangeSelected · onLabelsToggled · onHalftonesToggled"| APPCORE
+    VIEWS -->|"Handler: onKeyPress · onKeyRelease · onGameStart · onGameAbort · onRangeSelected · onLabelsToggled · onHalftonesToggled · onStatisticsToggled · onStatisticsBack · onStatisticsClearRequested · onStatisticsClearConfirmed · onStatisticsClearCancelled"| APPCORE
     APPCORE -.->|"Verträge"| TYPES
     VIEWS -.->|"nur Typen"| TYPES
     ENGINE -.->|"implementiert AudioEngine-Vertrag"| TYPES
+    STORAGE -.->|"implementiert StatisticsStore-Vertrag"| TYPES
     VIEWS --> TEXTS
     ENGINE --> CATALOG
     CATALOG --> MANIFEST
@@ -162,6 +177,11 @@ flowchart TD
   entfällt; ein Owner statt zweier Wahrheitsgehalte).
 - Die Dateinamen-Konvention (REQ-021) kennt ausschließlich `note-catalog.ts`
   (und das Build-Skript); Spiel-Logik und UI arbeiten nur mit `Note`-Werten.
+- Der **Statistik-Speicher** (`statistics-storage.ts`) ist die einzige Stelle
+  der App, die `localStorage` kennt (E10); der App-Kern kennt nur den
+  `StatisticsStore`-Vertrag aus `core/types.ts` (§5.2) — austauschbar für eine
+  spätere IndexedDB-Alternative (OF-A-7). Die Statistik-Verlaufs-Domäne (§5.1)
+  bleibt wie die übrige Domäne I/O-frei.
 
 ### 3.3 Einstiegspunkt (`src/main.ts`)
 
@@ -169,18 +189,24 @@ Reihenfolge (Kompositionswurzel, alles per Konstruktor injiziert):
 
 1. `NoteCatalog`-Klasse aus generiertem Manifest erstellen (`new NoteCatalog(noteManifest)`).
 2. `WebAudioEngine`-Klasse mit Katalog erstellen; Vertrag aus `core/types.ts`.
-3. Views erstellen (`new AppView(handlers, catalog.availableNotes())`; Handler werden
+3. Statistik-Store erstellen per `createStatisticsStore()` — try/catch um den
+   `window.localStorage`-Zugriff (DD-15-Boot-Guard), Rückfall
+   `InMemoryStatisticsStore` bei gesperrtem Storage; Vertrag aus `core/types.ts`
+   (§5.2, E10).
+4. Views erstellen (`new AppView(handlers, catalog.availableNotes())`; Handler werden
    von ihnen late-bound aufgerufen — siehe unten).
-4. `AppCore`-Klasse mit `{ catalog, engine, view, random: () => Math.random() }`
-   erstellen (AA-4) und `core.startSession()` aufrufen → Fluss S5 (§7).
-5. PWA-Registrierung (Service Worker) — nur Build-Artefakt, keine Logik.
+5. `AppCore`-Klasse mit `{ catalog, engine, view, statisticsStore, random: () => Math.random(), clock: () => new Date() }`
+   erstellen (AA-4, AA-8) und `core.startSession()` aufrufen → Fluss S5 (§7).
+6. PWA-Registrierung (Service Worker) — nur Build-Artefakt, keine Logik.
 
 Die Handler-Bindung folgt der Erzeugungsreihenfolge (erst Views, dann Kern): die
 Views halten ein von der Kompositionswurzel übergebenes Handlers-Objekt und
 lesen dessen Eigenschaften zur Ereigniszeit (late binding); `main.ts` ersetzt
 die Eigenschaften nach der Core-Erzeugung durch Delegation an den Kern. Mit
 v0.5 kommt `onGameAbort` als weiterer late-bound Handler hinzu (Abbrechen-Button,
-REQ-064), mit v0.6 `onHalftonesToggled` (Halbtöne-Umschalter, REQ-066) — die
+REQ-064), mit v0.6 `onHalftonesToggled` (Halbtöne-Umschalter, REQ-066), mit
+v0.7 `onStatisticsToggled`/`onStatisticsBack`/`onStatisticsClearRequested`/
+`onStatisticsClearConfirmed`/`onStatisticsClearCancelled` (Statistik-Ansicht, REQ-067/070) — die
 Kompositionsreihenfolge selbst bleibt unverändert.
 
 ---
@@ -428,8 +454,108 @@ export function accuracyPercentage(state: CounterState): number | null; // null 
 - `accuracyPercentage` = `Math.round(correct / total * 100)`, `null` bei
   `total === 0` (Neutral-Element, REQ-053 AC2). Rein abgeleitet, nicht
   gespeichert.
-- **Session-only (REQ-056):** der Stand lebt ausschließlich im Kern-Speicher;
-  kein localStorage/IndexedDB/Cookie im gesamten Code.
+- **Session-only (REQ-056, präzisiert v0.7):** der Stand lebt ausschließlich im
+  Kern-Speicher; für **Zähler/Spielzustand/Einstellungen** gibt es kein
+  localStorage/IndexedDB/Cookie. Die ausdrückliche Ausnahme sind die
+  **Statistik-Daten** (REQ-069, F5/E10) — §5.1/§5.2.
+
+### 5.1 Statistik-Verlauf (`domain/statistics/statistics.ts`) — rein, keine I/O
+
+```ts
+export interface StatisticsDay {
+  readonly dateKey: string; // „YYYY-MM-DD“ nach lokaler Zeitzone (AA-8, DD-13)
+  readonly total: number; // an diesem Tag vorgegebene Zieltöne (REQ-050-Regel)
+  readonly correct: number; // davon mit korrektem ERSTEN Versuch (REQ-051, A-10)
+}
+
+export type StatisticsData = {
+  readonly days: ReadonlyMap<string, StatisticsDay>; // dateKey → Tageswert
+};
+
+export function localDateKey(date: Date): string; // lokale Zeitzone, NICHT UTC (AA-8)
+export type StatisticsEvent = 'roundStarted' | 'roundCorrect';
+
+export function recordStatisticsEvent(
+  data: StatisticsData,
+  dateKey: string,
+  event: StatisticsEvent,
+): StatisticsData;
+export function sortDays(data: StatisticsData): readonly StatisticsDay[]; // aufsteigend nach dateKey (F3)
+```
+
+- **Basis der Werte sind die unveränderten Zählregeln** REQ-050/051 mit
+  Erstversuch-Regel A-10: genau die `roundStarted`/`roundCorrect`-Ereignisse,
+  die den Sitzungszähler erhöhen, erhöhen auch den Tageswert (F2, F6) — die
+  Statistik ist eine **Projektion derselben Maschinen-Effekte**, keine zweite
+  Zähllogik.
+- `recordStatisticsEvent` spiegelt die **dieselben Ereignisse** wie
+  `advanceCounters` (`roundStarted` ⇒ `total + 1`, `roundCorrect` ⇒
+  `correct + 1` — kein Doppelt-Zählen des Totals) und gibt einen **neuen** Wert zurück (unveränderlich,
+  wie `advanceCounters`); freies Spiel erzeugt kein `roundStarted`/`roundCorrect`
+  und schreibt daher nichts (REQ-069 AC1, F6).
+- **Fenster (G3, DD-17):** `pruneToWindow` entfernt alle Tage vor dem
+  30-Tage-Fenster (inklusive heutigem Tag); angewendet beim Laden (S5, auf
+  den Sitzungszustand) und vor jedem Schreiben (S8, auf Sitzungszustand UND
+  Speicher) — die Anzeige (REQ-068) ist stets fensterkonform; der
+  Speicherbestand spätestens beim nächsten Speichern (REQ-069 AC1:
+  „beim Speichern entfernt“).
+- **Wochenaggregation (G2, DD-16):** `aggregateWeeks` fasst die aufsteigenden
+  Tageswerte je ISO-8601-Kalenderwoche zusammen (`weekKeyOfDateKey` →
+  „YYYY-Www“ im Wochen-Jahr — Jahresrandtage gehören zur richtigen KW,
+  z. B. 2027-01-01 → 2026-W53); Wochen ohne Daten entstehen nicht.
+- **sortDays** sortiert aufsteigend; die Kappung auf 30 Tage übernimmt
+  `pruneToWindow` (G3 — die frühere „unbegrenzte Historie“ ist durch den
+  Nutzerentscheid ersetzt).
+- `localDateKey` formatiert Jahr/Monat/Tag **lokal** (nicht UTC — der Tag
+  wechselt um Mitternacht Ortszeit, DD-13); die Uhr wird im Kern injiziert
+  (AA-8), damit Tests die Tagesgrenze deterministisch setzen können.
+- **Validierung beim Laden** (auch Aufgabe des Speicher-Adapters, §5.2):
+  unbekannte/fehlerhafte Datums-Schlüssel und keine-Zahlen-Werte werden
+  ignoriert; negative bzw. unmögliche Werte (`correct > total`) werden
+  geklemmt — ein beschädigter Bestand wird nie angezeigt, sondern behandelt,
+  als wäre er leer bzw. um die defekten Einträge reduziert (DD-12).
+
+### 5.2 Statistik-Speicher (`core/types.ts`-Vertrag, `infrastructure/statistics-storage.ts`)
+
+```ts
+export interface StatisticsStore {
+  load(): StatisticsLoadResult; // { kind: 'ok', data } | { kind: 'error' }
+  save(data: StatisticsData): StatisticsSaveResult; // { kind: 'ok' } | { kind: 'error' }
+  clear(): StatisticsSaveResult; // REQ-070: dauerhaft leeren
+}
+
+export type StatisticsLoadResult =
+  { readonly kind: 'ok'; readonly data: StatisticsData } | { readonly kind: 'error' };
+export type StatisticsSaveResult = { readonly kind: 'ok' } | { readonly kind: 'error' };
+```
+
+- **`LocalStatisticsStore`** (`statistics-storage.ts`) implementiert den
+  Vertrag über `localStorage` (F5, E10) und ist die **einzige Stelle**, die
+  localStorage kennt; das `Storage`-Objekt wird injiziert (Konstruktor —
+  testbar ohne echten Browser-Speicher).
+- **Schema `version: 1`** (DD-12): gespeichert wird unter dem Schlüssel
+  `gehoerbildung.statistik.v1` (Schema-Version im Key-Namensraum) als JSON
+  `{ version: 1, days: { [dateKey]: { total, correct } } }`.
+- **Migrations-/Reparatur-Strategie (DD-12):** fehlender Bestand ⇒ leer;
+  fremde `version`/beschädigtes JSON/unpassende Felder ⇒ `load()` liefert
+  `ok` mit **leerem** Bestand — beim nächsten `save()` wird der Speicher
+  vollständig überschrieben (kein best-effort-Mergen in alte Schemata).
+- **Fehler als Resultat, kein Throw:** alle localStorage-Zugriffe stehen in
+  try/catch (Quota-Überschreitung, privater Modus, deaktivierter Speicher);
+  `error`-Resultate werden vom Kern verarbeitet (REQ-069 AC4 — Spiel läuft
+  weiter, Meldung `statisticsSaveFailed`, max. 1×/Sitzung, DD-15).
+- **Kein Caching-Vertrag:** `save` schreibt immer den **vollständigen**
+  Bestand (kleiner Datenumfang, Tabelle pro Tag) — der Kern hält die
+  Wahrheit im Speicher des SessionState.
+- **Boot-Guard in der Kompositionswurzel (DD-15-Erweiterung, Review 2026-11-01):**
+  schon der **Zugriff** auf `window.localStorage` kann in Browsern mit
+  vollständig gesperrtem Storage werfen (SecurityError beim Getter) — `main.ts`
+  holt den Store daher in try/catch und fällt auf den
+  `InMemoryStatisticsStore` zurück; der Rückfall wird nach dem Sitzungsstart
+  **einmal gemeldet** (`statisticsSaveFailed`, REQ-069 AC4/NFR-007 — die
+  Historie überdauert in dieser Sitzung kein Neuladen), das Spiel läuft
+  weiter; `main.ts` wird damit bewusst NICHT zum zweiten localStorage-**Nutzer**
+  — es konstruiert nur.
 
 ---
 
@@ -583,6 +709,9 @@ export interface SessionState {
   readonly labelsVisible: boolean; // Owner: Kern — Anzeigezustand (REQ-062/063), nicht persistiert
   readonly halftonesIncluded: boolean; // Owner: Kern — Halbtöne (schwarze Tasten) einbezogen (REQ-066); Standard true, nicht persistiert (REQ-056)
   readonly startPending: boolean; // Owner: Kern — Neustart wartet auf Bereichsvorbereitung (DD-6); Abbrechen verwirft ihn (REQ-064, S6)
+  readonly statisticsVisible: boolean; // Owner: Kern — Statistik-Ansicht statt Hauptansicht (REQ-067, E11); Standard false; kein Maschinen-Zustand (S9)
+  readonly statisticsClearPending: boolean; // Owner: Kern — Inline-Bestätigung des Löschen-Knopfs offen (REQ-070 AC1, DD-14); Standard false
+  readonly statistics: StatisticsData; // Owner: Kern — Tagesbestand aus dem Speicher (REQ-069); Owner-Feld §5.1
 }
 ```
 
@@ -598,12 +727,14 @@ export type MessageKey =
   | 'rangeTooShort' // REQ-031 AC1/AC2 (NFR-007)
   | 'noteUnavailable' // REQ-020 AC2
   | 'gameAbortedTargetUnavailable' // NFR-007 (Ausnahme, §11)
-  | 'tooFewPlayableNotes'; // Guard-Fall (§11)
+  | 'tooFewPlayableNotes' // Guard-Fall (§11)
+  | 'statisticsSaveFailed'; // REQ-069 AC4 — Speicher-/Lesefehler (DD-15, max. 1×/Sitzung)
 
 export interface AppView {
   renderHeader(session: SessionState): void; // Zähler/Quote/Feedback/Start-Button-Label/Abbruch-Button-Zustand (jedes Ereignis)
   renderKeyboard(session: SessionState): void; // nur bei strukturellen Änderungen (Tonumfang,
   // Beschriftung, Verfügbarkeit) — DOM-Stabilität
+  renderStatistics(session: SessionState): void; // Statistik-Ansicht: Balkendiagramm/Rückkehr-/Löschen-Knopf (REQ-067/068/070)
   showMessage(key: MessageKey, note?: Note): void; // Rolle 'alert'; Text aus ui/texts.ts
 }
 
@@ -616,8 +747,18 @@ export interface AppCore {
   onRangeSelected(range: PitchRange): void;
   onLabelsToggled(): void;
   onHalftonesToggled(): void; // Halbtöne-Umschalter (REQ-066, §7.3 S7); flip pattern like onLabelsToggled
+  onStatisticsToggled(): void; // Statistik-Knopf: Hauptansicht ⇄ Statistik-Ansicht (REQ-067, §7.3 S9)
+  onStatisticsBack(): void; // Rückkehr-Knopf der Statistik-Ansicht (REQ-067 AC1, S9)
+  onStatisticsClearRequested(): void; // Löschen-Knopf: Inline-Bestätigung anzeigen (REQ-070 AC1, S10)
+  onStatisticsClearConfirmed(): void; // Bestätigen: Speicher leeren → Leeransicht (REQ-070 AC2/AC3, S10)
+  onStatisticsClearCancelled(): void; // Abbrechen der Inline-Bestätigung: nichts löschen (REQ-070 AC1, §11 Fall 17)
 }
 ```
+
+- `AppCoreDependencies` (Konstruktor-Injektion) erhalten mit v0.7 zwei neue
+  Abhängigkeiten: `statisticsStore: StatisticsStore` (§5.2) und
+  `clock: () => Date` (AA-8/DD-13 — Standardimplementierung `() => new Date()`,
+  Tests injizieren eine `FakeClock`).
 
 - Views erhalten die Handler als injizierte Callbacks und kennen außer den
   Typen aus `core/types.ts` nichts — die UI bleibt austauschbar (architecture
@@ -634,6 +775,15 @@ export interface AppCore {
 - **Texttrennung:** der Kern nennt nur `MessageKey`; die deutsche
   Formulierung liegt zentral in `ui/texts.ts` (REQ-060, NFR-007, architecture
   §9 „ein Ort im Code“).
+- **Statistik-Orchestrierung (REQ-067–070, §7.3 S8–S10):** der Kern hält die
+  Tageswerte als `SessionState.statistics` (§5.1) und nutzt den
+  `StatisticsStore`-Vertrag (§5.2). Öffnen/Schließen der Ansicht ist eine reine
+  `statisticsVisible`-Umschaltung — **kein** Maschinen-Ereignis, kein
+  Zähler-/Spiel-Einfluss (Session-Invarianz, REQ-067 AC2). Das Schreiben
+  erfolgt unmittelbar nach jeder Zähler-Änderung (S8, F6); das Löschen läuft
+  über Inline-Bestätigung (S10, DD-14); Speicher-/Lesefehler erzeugen
+  `statisticsSaveFailed` (DD-15, max. 1×/Sitzung) und stören Spiel/Zähler
+  nicht (REQ-069 AC4).
 - **Klassen-Implementierungen (Nutzeranforderung 2026-10-31, design v0.3):**
   Alle vier Verträge werden durch Klassen implementiert — `WebAudioEngine`
   (infrastructure/audio-engine.ts), `NoteCatalog` (infrastructure/note-catalog.ts),
@@ -648,22 +798,27 @@ export interface AppCore {
 
 **Effektausführung (E7):** nach jedem Maschinen-Schritt werden die Effekte **in
 Reihenfolge** ausgeführt (`playNotes` → Engine; `counters`-Ereignisse →
-`advanceCounters`); danach genau **ein** `renderHeader`-Aufruf (Zwischenstände
+`advanceCounters` **und** Statistik-Schreiben S8); danach genau **ein**
+`renderHeader`-Aufruf (Zwischenstände
 wie „Zähler kurz 0/0“ erscheinen nie im DOM). Der Ereignisfluss:
 
 ```mermaid
 flowchart LR
-    IN["UI-Ereignis: onKeyPress · onKeyRelease · onGameStart · onGameAbort · onRangeSelected · onLabelsToggled · onHalftonesToggled"] --> CORE["AppCore"]
+    IN["UI-Ereignis: onKeyPress · onKeyRelease · onGameStart · onGameAbort · onRangeSelected · onLabelsToggled · onHalftonesToggled · onStatisticsToggled · onStatisticsBack · onStatisticsClearRequested · onStatisticsClearConfirmed · onStatisticsClearCancelled"] --> CORE["AppCore"]
     CORE -->|"reduceGameState(state, event, random)"| MACHINE["GameMachine"]
     MACHINE -->|"neues GameState + GameEffect-Liste"| CORE
     CORE -->|"playNotes · stopPlayback"| ENGINE["AudioEngine"]
     CORE -->|"advanceCounters"| COUNTERS["CounterState"]
-    CORE -->|"renderHeader · renderKeyboard · showMessage"| VIEW["AppView"]
+    CORE -->|"recordStatisticsEvent + save (S8)"| STATS["StatisticsStore"]
+    CORE -->|"renderHeader · renderKeyboard · renderStatistics · showMessage"| VIEW["AppView"]
 ```
 
 - **S5 — Sitzungsstart:** `DEFAULT_RANGE` (F3–F4), Zähler `{0,0}`,
-  Spiel `idle`, `playableNotes` zunächst leer, `startPending = false`;
-  `renderHeader`/`renderKeyboard`; `prepareRange(F3–F4)` → Resolve:
+  Spiel `idle`, `playableNotes` zunächst leer, `startPending = false`,
+  `statisticsVisible = false`; Statistik-Bestand laden
+  (`statisticsStore.load()` — Fehler ⇒ als leer behandeln + Meldung
+  `statisticsSaveFailed` einplanen, DD-15); `renderHeader`/`renderKeyboard`;
+  `prepareRange(F3–F4)` → Resolve:
   `playableNotes = enumerateRange(range)` ohne `failedNotes`, `failedNotes`
   → Meldung + Taste sperren (REQ-020 AC2). Standardbereich = 13 Töne =
   Vollmodus.
@@ -806,6 +961,63 @@ sequenceDiagram
 - **Beschriftung umschalten (REQ-063):** `labelsVisible` toggeln,
   `renderKeyboard`; nicht persistiert (REQ-056 AC2).
 
+- **S8 — Tagesstatistik schreiben (REQ-069 AC1, F6, DD-15):** nach jedem
+  Maschinen-Schritt, dessen Effekte `roundStarted` oder `roundCorrect`
+  enthalten, wird — **nach** der Zähler-Anwendung, vor dem render — der
+  Tagesbestand aktualisiert und sofort persistiert:
+
+  ```
+  roundStarted-Effekt:
+      openRoundDateKey = localDateKey(clock())           // Starttag der Runde (DD-13, AA-8)
+      statistics = recordStatisticsEvent(statistics, openRoundDateKey, 'roundStarted')
+  roundCorrect-Effekt:
+      statistics = recordStatisticsEvent(statistics, openRoundDateKey, 'roundCorrect')
+        // Runde gehört zum Tag ihres Starts — ein roundCorrect landet nie auf
+        // einem Tag ohne zugehöriges roundStarted (Invarianten-Erhalt, §11 Fall 18)
+  danach:
+  statistics = pruneToWindow(statistics, todayKey())     // 30-Tage-Fenster (G3, DD-17)
+  result   = statisticsStore.save(statistics)            // vollständiger Bestand (§5.2)
+  if result.kind === 'error' und noch nicht gemeldet:
+      showMessage('statisticsSaveFailed')                // max. 1×/Sitzung (DD-15)
+  ```
+
+  Die `roundStarted`-/`roundCorrect`-Effekte sind zugleich die Zähler-Effekte
+  (§5.1) — die Statistik ist eine Projektion derselben Ereignisse, **keine
+  zweite Zähllogik**. Fehlt der Starttag einer Runde im Bestand (Löschen
+  während offener Runde, §11 Fall 20), ergänzt der Kern ihn vor dem
+  `roundCorrect` erneut — der Throw-Guard bleibt ein reiner
+  Programmierfehler-Wächter. Ein `save`-Fehler verändert `statistics` im
+  SessionState **nicht rückwirkend** (der Kern bleibt wahrheitsgetreu für die
+  Sitzung); nur die Persistenz schlägt fehl. Freies Spiel erzeugt keine
+  `roundStarted`-/`roundCorrect`-Effekte ⇒ kein Schreiben (REQ-069 AC1, F6).
+
+- **S9 — Statistik-Ansicht öffnen/schließen (REQ-067, E11):**
+  `onStatisticsToggled()` (Statistik-Knopf der Hauptansicht) setzt
+  `statisticsVisible = true`, `onStatisticsBack()` (Rückkehr-Knopf) wieder
+  `false`; beides ist ein **kein** `reduceGameState`-Ereignis: Maschine,
+  Zähler, `startPending` und `playableNotes` bleiben exakt unverändert — eine
+  offene Runde bleibt offen (REQ-067 AC2), eine laufende Wiedergabe bleibt
+  unberührt (kein `unlock()`, kein Stopp). Render-Umschaltung:
+  `renderStatistics` (Sichtbarkeit der Section) plus `renderHeader` bei der
+  Rückkehr zur Hauptansicht; **kein** `renderKeyboard` — die Klaviatur-DOM
+  bleibt vollständig unverändert (Struktur-Signatur unverändert, DOM-Stabilität
+  §9.2). Auch während der Statistik-Ansicht eingehende Zähler-Änderungen sind
+  strukturell ausgeschlossen (die Tastatur ist ausgeblendet), aber der Fluss
+  bleibt korrekt: ein S8-Schreiben würde `renderStatistics` aktualisieren.
+- **S10 — Statistik-Daten löschen (REQ-070, F4, DD-14):**
+  `onStatisticsClearRequested()` (Löschen-Knopf) schaltet die Ansicht in den
+  **Inline-Bestätigungsmodus** (Bestätigen/Abbrechen — kein `window.confirm`,
+  DD-14); **Abbrechen** kehrt ohne Aktion zurück, es wird nichts gelöscht.
+  **Bestätigen** (`onStatisticsClearConfirmed()`) →
+  `statisticsStore.clear()` → bei `ok`: `statistics = leer` im SessionState →
+  `renderStatistics` zeigt die Leeransicht (REQ-068 AC4, F7); bei `error`:
+  Meldung `statisticsSaveFailed` (DD-15) — der Bestand bleibt unverändert.
+  Session-Zähler, Spielzustand, Einstellungen und `statisticsVisible` bleiben
+  unberührt (REQ-070 AC4 — bewusster Gegensatz zum Zähler-Verhalten des
+  Abbrechen-Knopfs, REQ-064/D3: hier ist das Leeren gerade die Absicht). Nach
+  Bestätigung ist der Speicher dauerhaft geleert (Überlebt-Neuladen-Check im
+  E2E, REQ-070 AC2).
+
 ---
 
 ## 8. Konkurrenz, Abbruch, Stale-Results (Ordering, Cancellation)
@@ -860,6 +1072,7 @@ beides verletztungsfrei verbindet.
       <label id="halftones-toggle-label" class="control-label"><input type="checkbox" id="halftones-toggle" checked /> <span id="halftones-toggle-text"></span></label>  ← Halbtöne-Umschalter (REQ-066, E1): Standard eingeschaltet, nicht persistiert (REQ-056)
       <button id="game-start">Spiel starten | Neues Spiel</button> ← Label abgeleitet aus Spielzustand
       <button id="game-abort" disabled>Spiel abbrechen</button>    ← dauerhaft gerendert (D2); enabled iff Runde offen oder startPending (D4/D6)
+      <button id="statistics-toggle">Statistik</button>            ← REQ-067 AC1 (F1): öffnet die Statistik-Ansicht
       <label><input type="checkbox"> Notennamen zeigen</label>     ← REQ-063 (Kann), Anzeigezustand
     </div>
   </header>
@@ -867,6 +1080,19 @@ beides verletztungsfrei verbindet.
   <div id="keyboard-area">                   ← overflow-x: auto (REQ-061 AC2)
     <ol id="keyboard" aria-label="Klaviatur"> … Tasten … </ol>
   </div>
+  <section id="statistics-view" hidden>      ← REQ-067 (E11): eigene Ansicht, kein Popup;
+    <div id="statistics-head">
+      <h2>Statistik</h2>
+      <button id="statistics-back">Zurück</button>             ← REQ-067 AC1: Rückkehr (S9)
+      <button id="statistics-clear">Statistik-Daten löschen</button>  ← REQ-070 AC1 (S10)
+      <div id="statistics-confirm" hidden>                     ← Inline-Bestätigung (DD-14): Bestätigen/Abbrechen
+        <button id="statistics-clear-confirm">Löschen bestätigen</button>
+        <button id="statistics-clear-cancel">Abbrechen</button>
+      </div>
+    </div>
+    <div id="statistics-chart" aria-label="Fortschritt der Gehörbildung"> … Balkengruppen … </div>
+    <p id="statistics-empty" hidden>                            ← Leeransicht (REQ-068 AC4, F7)
+  </section>
 </main>
 ```
 
@@ -981,6 +1207,54 @@ Button-Label und Anzeigetexte sind deutsche UI-Strings aus `ui/texts.ts`
   `game.phase + startPending` (DD-4: reine Projektion, kein eigener
   UI-Zustand); der zugängliche Disabled-Zustand entsteht durch das
   `disabled`-Attribut. Betätigung → `onGameAbort` (S6).
+
+### 9.5 Statistik-Ansicht (`ui/statistics-view.ts`)
+
+- **Rolle (REQ-067, E11):** die Ansicht ist ein `<section>`-Bereich derselben
+  App (kein Popup, kein `window.open`) — gerendert aus dem Core-Status
+  (`statisticsVisible`): bei `true` sichtbar (`header` und `keyboard-area`
+  bleiben gerendert, sind aber ausgeblendet; die Statistik-Ansicht ersetzt die
+  sichtbare Hauptansicht), bei `false` `hidden`. Der **Meldungsbereich**
+  (`#messages`) bleibt in beiden Ansichten sichtbar (NFR-007/REQ-069 AC4,
+  DD-15): Speicherfehler können auch während der Statistik-Ansicht auftreten
+  (fehlerhaftes Löschen, S8-Schreiben) und müssen lesbar bleiben. Ein eigenes Fenster entfällt bewusst: PWA-Standalone
+  und Mobilgeräte haben kein Fensterkonzept, und der geteilte SessionState
+  bleibt so testbar (F1, verworfene Alternative: `window.open` —
+  Zustandsspiegelung über Fenster-Grenzen wäre nicht DOM-frei testbar).
+- **Kopf (REQ-067 AC1/AC3):** Titel „Statistik", Rückkehr-Knopf (→
+  `onStatisticsBack`, S9) und Löschen-Knopf (→ `onStatisticsClearRequested`,
+  S10); alle Beschriftungen deutsch aus `ui/texts.ts` (AC3).
+- **Inline-Bestätigung (REQ-070 AC1, DD-14):** der Löschen-Knopf löscht nicht
+  direkt — er schaltet auf `statisticsClearPending = true` um; `renderStatistics`
+  leitet daraus die Bestätigungsschaltfläche ab (Bestätigen →
+  `onStatisticsClearConfirmed`; Abbrechen → zurück in den Normalmodus).
+  **Kein** `window.confirm`: nicht in Playwright steuerbar und nicht mit
+  `FakeAppView` prüfbar; das Muster folgt DD-4 (Zustand im Kern, Ansicht
+  rein abgeleitet — wie `startPending`).
+- **Sichtbare Legende (REQ-068 AC1, Review 2026-11-01):** über dem Diagramm
+  legt eine zweizeilige Legende die Farben an die Begriffe (Farbmarker +
+  „richtig erkannt" / „insgesamt" aus `texts.ts`) — die Balken allein wären
+  nur farbkodiert; Barrierefreiheit (aria-labels) und Legende ergänzen sich.
+- **Balkendiagramm ohne Library (REQ-068, E12/E13):** reine DOM/SVG-Erzeugung —
+  die Wochenansicht (G2) aggregiert die Fenster-Tage (`sortDays` →
+  `aggregateWeeks`): je **Kalenderwoche** eine Gruppe aus zwei Balken
+  („richtig erkannt", „insgesamt"), Balkenhöhe relativ zum Wochen-Maximum
+  der „insgesamt"-Werte (leere Woche ⇒ Minimalhöhe, kein Div-by-zero); feste
+  Balkenbreite, Container `overflow-x: auto` bei vielen Wochen (analog
+  Klaviatur-Muster, REQ-061 AC2); Wochen aufsteigend; Wochen ohne Daten
+  erscheinen nicht (REQ-068 AC2). Beschriftung deutsch: „KW 44" plus
+  kompakter Zeitraum (z. B. „26.10.–1.11.2026", `Intl.DateTimeFormat('de-DE')`);
+  jede Wochengruppe erhält ein `aria-label` (z. B. „Kalenderwoche 44
+  (26.10.–1.11.2026): 3 richtig erkannt, 5 insgesamt"), das Diagramm-`<div>`
+  eine Gruppe-Rolle mit deutschem Label.
+- **Leeransicht (REQ-068 AC4, F7):** ist der Bestand leer (nie gespeichert
+  oder gelöscht), erscheint eine verständliche deutsche Meldung
+  (`statisticsEmpty`) statt eines leeren Diagramms — reine Render-Ableitung
+  aus `aggregateWeeks(sortDays(statistics)).length === 0` (DD-4).
+- **Kein eigener Fachzustand:** alle Anzeigen (Balken, Leeransicht,
+  Bestätigungsmodus) sind Projektionen aus `SessionState.statistics`,
+  `statisticsVisible` und `statisticsClearPending` (DD-4); die Ansicht kennt
+  nur `core/types.ts` + `ui/texts.ts`.
 
 ---
 
@@ -1163,26 +1437,116 @@ vollständig bekannt.
   tatsächlicher Umschaltung; das programmatische Re-Sync (`checked` im
   `render`) feuert kein `change`-Ereignis.
 
+### DD-12 — Statistik-Schema `version: 1` mit Reparatur statt Migration
+
+**Entscheidung (REQ-069, E10):** der Bestand liegt als JSON
+`{ version: 1, days: { [dateKey]: { total, correct } } }` unter dem Schlüssel
+`gehoerbildung.statistik.v1` (Schema-Version im Key-Namensraum). **Fehlender/
+beschädigter/älterer Bestand ⇒ als leer behandelt und beim nächsten Schreiben
+vollständig überschrieben.**
+**Verworfene Alternativen:** (a) best-effort-Mergen beschädigter Daten in ein
+neues Schema — heilt keine Halbwahrheiten (ein beschädigter Bestand ist nicht
+mehr wahrheitsgetreu rekonstruierbar) und kompliziert jede Schema-Erweiterung;
+(b) Schema ohne Versionsfeld — ein späterer Wechsel wäre nicht entscheidbar,
+statt still defekte Daten zu erweitern. Die „Migration" ist hier bewusst
+einfach: Tageswerte sind verlorene Statistik, keine Bestandsdaten — ein
+Reparaturpfad (leer + überschreiben) ist wahrheitsgemäßer als erratene
+Konversionen. Ein zukünftiges Schema v2 lese v1 und schreibe v2 (einmalig,
+explizit), statt beide Formate zu mischen.
+
+### DD-13 — Tagesgrenze = lokale Zeitzone, Uhr injiziert
+
+**Entscheidung (REQ-068/069, AA-8):** `localDateKey` formatiert
+`YYYY-MM-DD` nach **lokaler** Zeitzone (nicht UTC) — der Nutzer versteht
+„heute" als Ortszeit, und Mitternachts-Runden fallen auf den tatsächlich
+erlebten Tag. Die Uhr (`clock: () => Date`) wird als Kern-Abhängigkeit
+injiziert (Standard `new Date()`, Tests: `FakeClock`) — dieselbe DI-Disziplin
+wie der Zufall (AA-4). **Verworfene Alternative:** UTC-Tage — für Nutzer in
+UTC+X zeigt „gestern 23:30" dann auf den falschen Balken.
+
+### DD-14 — Inline-Bestätigung statt `window.confirm` (Löschen-Knopf)
+
+**Entscheidung (REQ-070 AC1, F4):** der Löschen-Knopf schaltet auf den
+Kern-Zustand `statisticsClearPending = true` um; `renderStatistics` leitet
+daraus Bestätigen/Abbrechen ab. **Verworfene Alternative:** `window.confirm`
+— modaler Nativer Dialog ist in Playwright nur mit Dialog-Interzeptoren
+steuerbar, mit `FakeAppView` gar nicht prüfbar, und bricht die DD-4-Disziplin
+(„Feedback ist Zustandsattribut") — der Bestätigungszustand wäre in einem
+Synchron-OS-Dialog versteckt statt als reine Render-Projektion. Nebenwirkung
+keine: das Löschen selbst bleibt ein Kern-Aufruf (`statisticsStore.clear()`);
+die Bestätigung ist bewusst ein Extra-Schritt, weil das Löschen zerstörerisch
+ist — bewusster Gegensatz zum Abbrechen-Knopf (REQ-064 AC7/D3, kein Dialog).
+
+### DD-15 — Speicherfehler: Meldung max. 1×/Sitzung, Spiel läuft weiter
+
+**Entscheidung (REQ-069 AC4, NFR-007):** `error`-Resultate des
+`StatisticsStore` verändert Maschine, Zähler oder Spielzustand nicht; der Kern
+zeigt die Meldung `statisticsSaveFailed` höchstens **einmal pro Sitzung**
+(Sitzungs-Flag im Kern, kein Zähler im View). **Verworfene Alternativen:**
+(a) Meldung bei jedem fehlgeschlagenen `save` — bei Quota/Privatmodus würde
+sie nach jeder Runde neu erscheinen und die Steuerung überlagern (Meldungs-
+Bereich ist persistierend bis zur nächsten Meldung, §9.1); (b) stilles
+Weiterlaufen — verletzt NFR-007 (kein stummer Datenverlust). Der Bestand im
+SessionState bleibt wahrheitsgetreu für die Sitzung; nur die Persistenz ist
+beeinträchtigt. Der Lesefehler beim Sitzungsstart (S5) behandelt den Bestand
+als leer und meldet ebenfalls (einmalig).
+
+### DD-16 — Wochenansicht: ISO-8601-Aggregation (G2, Nutzerentscheid 2026-11-01)
+
+**Entscheidung (REQ-068, G2):** das Balkendiagramm zeigt **je Kalenderwoche**
+zwei Balken — aggregiert aus den Tageswerten (`aggregateWeeks`). Die Woche
+folgt ISO-8601 (Beginn Montag; die Woche mit dem ersten Donnerstag ist KW 1;
+`isoWeek`/`weekKeyOfDateKey`), der Schlüssel nutzt das **Wochen-Jahr**
+(„YYYY-Www"), damit Jahresrandtage der richtigen KW zugeordnet bleiben
+(2027-01-01 → „2026-W53"). **Verworfene Alternativen:** (a) Tages-Balken —
+wurde vom Nutzer überstimmt; (b) Kalender-Jahr statt Wochen-Jahr — würde den
+31.12./1.1. in zwei künstliche „Halbwochen" desselben ISO-Wochenverbands
+spalten; (c) Lokalisierung über `Intl.DateTimeFormat({ dateStyle })` mit
+`week`-Option — in Browsern nicht flächendeckend verfügbar, daher eigene
+reine Domänenfunktion (testbar ohne Intl-Abhängigkeit der Wochenlogik; die
+Labels nutzen Intl nur für Datumsformatierung).
+
+### DD-17 — 30-Tage-Fenster mit Pruning beim Speichern (G3, Nutzerentscheid 2026-11-01)
+
+**Entscheidung (REQ-068 AC3, REQ-069 AC1):** Anzeige **und** Speicherbestand
+umfassen die letzten 30 Tage inklusive des heutigen Tags; `pruneToWindow`
+entfernt ältere Tageswerte — angewendet beim Laden (S5) und vor jedem
+Schreiben (S8). **Verworfene Alternativen:** (a) nur Anzeige-Begrenzung — der
+localStorage-Bestand würde unbegrenzt wachsen und könnte Anzeige/Speicher
+auseinanderlaufen; (b) Pruning im Speicher-Adapter — würde Fensterlogik in
+den localStorage-Kenner ziehen (nicht DOM-frei testbar); (c) Fenster im View
+— doppelte Logik neben dem Kern. So bleibt das Fenster reine Domänenlogik
+(eine Konstante `STATISTICS_WINDOW_DAYS`, testbar über die injizierte Uhr).
+Die begrenzte Historie ist ein bewusster Trade-off des Nutzerentscheids:
+ältere Werte sind nach Ablauf des Fensters endgültig verloren (das Löschen
+REQ-070 bleibt davon unberührt).
+
 ---
 
 ## 11. Fehler- und Randfälle
 
-| #   | Fall                                                           | Verhalten                                                                                                                                                                                                                                                                                                                                                                                                          |
-| --- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| 1   | **Fehlende MP3 (Build-Zeit)**                                  | Datei fehlt ⇒ Ton existiert nicht im Manifest ⇒ nie wählbar, nie spielbar (REQ-020 AC2, REQ-030 AC3, AA-1). Build-Prüfung stützt OF-R2-1.                                                                                                                                                                                                                                                                          |
-| 2   | **Defekte MP3 (Laufzeit-Dekodierfehler)**                      | Vollmodus: `failedNotes` in `RangePreparation`; Lazy-Modus: `onNoteError`. Folgen: Meldung (NFR-007), Taste gesperrt (Druck → Meldung, kein Stummspiel), Ausschluss aus `playableNotes`. Defekter **Zielton** ⇒ Spielabbruch (`gameEnded`) + Meldung `gameAbortedTargetUnavailable`; Zähler bleiben.                                                                                                               |
-| 3   | **1-Ton-Umfang**                                               | `validateRange` → `tooShort` (REQ-031 AC2, Begründung REQ-044 AC2); alte Einstellung bleibt wirksam (AC3). Degeneriert (Bereich formal ok, aber < 2 spielbare Töne — auch durch Halbtöne-Abwahl, REQ-066 AC5/E5): Kern-Guard verhindert Start mit Meldung `tooFewPlayableNotes`; eine offene Runde endet im freien Spiel, die Zähler bleiben (kein Reset ohne `gameStarted`).                                      |
-| 4   | **Doppelklick / Re-Press**                                     | `pointerdown` je Kontakt genau einmal (REQ-013 AC2); schnelles erneutes Drücken = Ablöse + Neustart der Wiedergabe (REQ-022 AC1), im Spiel = neuer Versuch mit Tastenton allein (REQ-041 AC1, REQ-042 AC1). Loslassen bei offener Runde → Zielton erneut (REQ-042 AC2).                                                                                                                                            |
-| 5   | **Mehrfinger / „Akkord"**                                      | Jeder Kontakt eigener `pointerdown` (eigener Versuch); die Ablöse sorgt dafür, dass nur der zuletzt gedrückte Ton hörbar bleibt (REQ-022 AC3). Die Zielton-Wiederholung feuert erst, wenn der **letzte** gehaltene Kontakt gelöst wird (REQ-042 AC5, §9.3) — das Kern-Entscheidung erfolgt über den Rundenzustand, nicht über die Taste.                                                                           |
-| 6   | **Sehr schnelles Loslassen (Auftrag noch im Dekodier-Puffer)** | Akzeptierter Randfall (Nutzerentscheid 2026-10-31): löst die Zielton-Wiederholung einen Press-Auftrag ab, dessen Ton noch „play-when-ready" wartet (§6.2), wird der Tastenton übersprungen und nur der Zielton ertönt — die Ablöse gilt auch für ausstehende Aufträge (`orderRunId`-Check der Engine). Im Vollmodus (Standardbereich) ist der Puffer vordecodiert; der Fall betrifft Lazy-Modus bzw. erste Drucks. |
-| 7   | **Loslassen einer nicht verfügbaren Taste**                    | Der Druck zeigt die Meldung und registriert nichts (REQ-020 AC2); das Loslassen verhält sich wie jedes Loslassen — bei offener Runde ertönt der Zielton erneut (das Kern entscheidet über den Rundenzustand, REQ-042 AC5).                                                                                                                                                                                         |
-| 8   | **Tab-Wechsel / AudioContext-Unterbrechung**                   | Kontext-Zeit friert bei `suspended`; geplante Slots bleiben relativ gültig; bei Rückkehr best-effort `resume()`, sonst stellt der nächste Nutzergeste-Handler (`unlock()`) wieder her; iOS-`interrupted` analog (§6.4).                                                                                                                                                                                            |
-| 9   | **Spielstart vor abgeschlossener Vorbereitung**                | `startPending` — kein verlorener Klick, Start feuert nach Vorbereitung (§7 S4/S2).                                                                                                                                                                                                                                                                                                                                 |
-| 10  | **Tonumfang-Wechsel während Vorbereitung**                     | Stale-Schutz über `preparationRunId` (§8); alter Resolve verworfen.                                                                                                                                                                                                                                                                                                                                                |
-| 11  | **Scroll-Geste beginnt auf einer Taste**                       | Der anfängliche `touch-action: pan-x`-Trade-off: einmaliger Ton/Versuch; der `pointercancel` der Scroll-Übernahme zählt als Loslassen des Kontakts (§9.3).                                                                                                                                                                                                                                                         |
-| 12  | **Abbrechen während Vorbereitung/ausstehendem Start**          | `startPending` wird verworfen, **bevor** der `gameEnded`-Dispatch rendert; die noch laufende Vorbereitung resolved später ohne Auto-Start — danach startet kein verzögerter Spielstart (D4/D6, REQ-064 AC8; S6).                                                                                                                                                                                                   |
-| 13  | **Abbrechen ohne laufendes Spiel**                             | Guard im Kern: `idle` ohne `startPending` ⇒ defensiver No-op — kein Dispatch, kein `stopPlayback` (S6). Ein Stopp ohne laufende Wiedergabe wäre ohnehin wirkungslos; der Guard hält die Ereignis-Historie sauber.                                                                                                                                                                                                  |
-| 14  | **Halbtöne abgewählt ⇒ < 2 spielbare Töne**                    | Runde (falls offen) endet im freien Spiel; (Auto-)Start unterbleibt mit Meldung `tooFewPlayableNotes`; Zähler bleiben (kein Reset ohne `gameStarted`); REQ-031 unberührt (E5). Akzeptierter Randfall: `onNoteError` einer Schwarztaste bei Abwahl zeigt die bestehende Meldung — die Ursache (Dateifehler) bleibt wahrheitsgetreu.                                                                                 |
+| #   | Fall                                                           | Verhalten                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| --- | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | **Fehlende MP3 (Build-Zeit)**                                  | Datei fehlt ⇒ Ton existiert nicht im Manifest ⇒ nie wählbar, nie spielbar (REQ-020 AC2, REQ-030 AC3, AA-1). Build-Prüfung stützt OF-R2-1.                                                                                                                                                                                                                                                                                                                                                                                                               |
+| 2   | **Defekte MP3 (Laufzeit-Dekodierfehler)**                      | Vollmodus: `failedNotes` in `RangePreparation`; Lazy-Modus: `onNoteError`. Folgen: Meldung (NFR-007), Taste gesperrt (Druck → Meldung, kein Stummspiel), Ausschluss aus `playableNotes`. Defekter **Zielton** ⇒ Spielabbruch (`gameEnded`) + Meldung `gameAbortedTargetUnavailable`; Zähler bleiben.                                                                                                                                                                                                                                                    |
+| 3   | **1-Ton-Umfang**                                               | `validateRange` → `tooShort` (REQ-031 AC2, Begründung REQ-044 AC2); alte Einstellung bleibt wirksam (AC3). Degeneriert (Bereich formal ok, aber < 2 spielbare Töne — auch durch Halbtöne-Abwahl, REQ-066 AC5/E5): Kern-Guard verhindert Start mit Meldung `tooFewPlayableNotes`; eine offene Runde endet im freien Spiel, die Zähler bleiben (kein Reset ohne `gameStarted`).                                                                                                                                                                           |
+| 4   | **Doppelklick / Re-Press**                                     | `pointerdown` je Kontakt genau einmal (REQ-013 AC2); schnelles erneutes Drücken = Ablöse + Neustart der Wiedergabe (REQ-022 AC1), im Spiel = neuer Versuch mit Tastenton allein (REQ-041 AC1, REQ-042 AC1). Loslassen bei offener Runde → Zielton erneut (REQ-042 AC2).                                                                                                                                                                                                                                                                                 |
+| 5   | **Mehrfinger / „Akkord"**                                      | Jeder Kontakt eigener `pointerdown` (eigener Versuch); die Ablöse sorgt dafür, dass nur der zuletzt gedrückte Ton hörbar bleibt (REQ-022 AC3). Die Zielton-Wiederholung feuert erst, wenn der **letzte** gehaltene Kontakt gelöst wird (REQ-042 AC5, §9.3) — das Kern-Entscheidung erfolgt über den Rundenzustand, nicht über die Taste.                                                                                                                                                                                                                |
+| 6   | **Sehr schnelles Loslassen (Auftrag noch im Dekodier-Puffer)** | Akzeptierter Randfall (Nutzerentscheid 2026-10-31): löst die Zielton-Wiederholung einen Press-Auftrag ab, dessen Ton noch „play-when-ready" wartet (§6.2), wird der Tastenton übersprungen und nur der Zielton ertönt — die Ablöse gilt auch für ausstehende Aufträge (`orderRunId`-Check der Engine). Im Vollmodus (Standardbereich) ist der Puffer vordecodiert; der Fall betrifft Lazy-Modus bzw. erste Drucks.                                                                                                                                      |
+| 7   | **Loslassen einer nicht verfügbaren Taste**                    | Der Druck zeigt die Meldung und registriert nichts (REQ-020 AC2); das Loslassen verhält sich wie jedes Loslassen — bei offener Runde ertönt der Zielton erneut (das Kern entscheidet über den Rundenzustand, REQ-042 AC5).                                                                                                                                                                                                                                                                                                                              |
+| 8   | **Tab-Wechsel / AudioContext-Unterbrechung**                   | Kontext-Zeit friert bei `suspended`; geplante Slots bleiben relativ gültig; bei Rückkehr best-effort `resume()`, sonst stellt der nächste Nutzergeste-Handler (`unlock()`) wieder her; iOS-`interrupted` analog (§6.4).                                                                                                                                                                                                                                                                                                                                 |
+| 9   | **Spielstart vor abgeschlossener Vorbereitung**                | `startPending` — kein verlorener Klick, Start feuert nach Vorbereitung (§7 S4/S2).                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| 10  | **Tonumfang-Wechsel während Vorbereitung**                     | Stale-Schutz über `preparationRunId` (§8); alter Resolve verworfen.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
+| 11  | **Scroll-Geste beginnt auf einer Taste**                       | Der anfängliche `touch-action: pan-x`-Trade-off: einmaliger Ton/Versuch; der `pointercancel` der Scroll-Übernahme zählt als Loslassen des Kontakts (§9.3).                                                                                                                                                                                                                                                                                                                                                                                              |
+| 12  | **Abbrechen während Vorbereitung/ausstehendem Start**          | `startPending` wird verworfen, **bevor** der `gameEnded`-Dispatch rendert; die noch laufende Vorbereitung resolved später ohne Auto-Start — danach startet kein verzögerter Spielstart (D4/D6, REQ-064 AC8; S6).                                                                                                                                                                                                                                                                                                                                        |
+| 13  | **Abbrechen ohne laufendes Spiel**                             | Guard im Kern: `idle` ohne `startPending` ⇒ defensiver No-op — kein Dispatch, kein `stopPlayback` (S6). Ein Stopp ohne laufende Wiedergabe wäre ohnehin wirkungslos; der Guard hält die Ereignis-Historie sauber.                                                                                                                                                                                                                                                                                                                                       |
+| 14  | **Halbtöne abgewählt ⇒ < 2 spielbare Töne**                    | Runde (falls offen) endet im freien Spiel; (Auto-)Start unterbleibt mit Meldung `tooFewPlayableNotes`; Zähler bleiben (kein Reset ohne `gameStarted`); REQ-031 unberührt (E5). Akzeptierter Randfall: `onNoteError` einer Schwarztaste bei Abwahl zeigt die bestehende Meldung — die Ursache (Dateifehler) bleibt wahrheitsgetreu.                                                                                                                                                                                                                      |
+| 15  | **Speicherfehler beim Statistik-Schreiben**                    | `save` → `error` (Quota, privater Modus, deaktivierter Speicher): Meldung `statisticsSaveFailed` max. 1×/Sitzung (DD-15); Maschine/Zähler/Spiel unverändert (REQ-069 AC4); der SessionState-Bestand bleibt für die Sitzung gültig, nur die Persistenz schlägt fehl.                                                                                                                                                                                                                                                                                     |
+| 16  | **Beschädigter/fremder Statistik-Bestand beim Laden**          | `load` → `ok` mit **leerem** Bestand (DD-12): beschädigtes JSON, fremde `version`, unpassende Felder bzw. ungültige Tagestwerte werden ignoriert/geklemmt; beim nächsten `save` wird vollständig überschrieben. Keine Meldung für „Teile ignoriert" (Leeransicht genügt).                                                                                                                                                                                                                                                                               |
+| 17  | **Löschen abgebrochen**                                        | Abbrechen der Inline-Bestätigung (DD-14) kehrt ohne Aktion zurück: `statisticsClearPending = false`, Bestand unverändert, nichts gelöscht (REQ-070 AC1).                                                                                                                                                                                                                                                                                                                                                                                                |
+| 18  | **Mitternachts-Tagwechsel während Runde**                      | Jede Runde zählt vollständig auf den Tag ihres **Starts**: der Kern merkt sich den Tages-Schlüssel der offenen Runde (`openRoundDateKey`, beim `roundStarted` gesetzt), und der `roundCorrect` landet auf genau diesem Tag — ein Treffer kurz nach Mitternacht gehört zur gestrigen Runde, die Folgerunde startet auf dem neuen Tag. Nur so bleibt die Tages-Invariante `correct ≤ total` erhalten (ein `roundCorrect` auf einem leeren neuen Tag würde `recordStatisticsEvent` werfen lassen); `localDateKey`/`clock()` weiterhin lokal (DD-13, AA-8). |
+| 19  | **Statistik-Ansicht bei offener Runde**                        | Öffnen/Schließen verändern nichts (S9): Maschine, Zähler, `startPending` unverändert; keine Wiedergabe-Interaktion. Ein Verlassen der App in der Ansicht beendet die Sitzung normal (REQ-056) — die Tageswerte sind bereits persistiert (S8).                                                                                                                                                                                                                                                                                                           |
+| 20  | **Löschen während offener Runde, dann Treffer**                | REQ-070 AC4 lässt die Runde offen und leert die Historie — der Tageswert des Runden-Starttags ist danach weg; ein späteres `roundCorrect` auf diesem Tag würde die Tages-Invariante `correct ≤ total` verletzen (Throw-Guard). Der Kern ergänzt deshalb den Starttag vor dem `roundCorrect` erneut (`roundStarted`-Nachtrag): die Runde hat stattgefunden (REQ-050) — der Tag erscheint wieder mit korrektem `total`/`correct`; Session-Zähler und Spielzustand bleiben unberührt (AC4). Test: §12.1 S10 (Backfill-Regression).                         |
 
 ---
 
@@ -1208,7 +1572,20 @@ vollständig bekannt.
   (Maschine unverändert, DD-7).
 - **counters:** Ereignisströme; Invariante `correct ≤ total` an jedem
   Zwischenschritt; Fehlversuch ändert nichts; Quote `null` bei 0.
-- **core (AppCore mit `FakeAudioEngine` + `FakeAppView`):** Flüsse S1–S7,
+- **statistics (§5.1):** `localDateKey` über `FakeClock` (lokale Tagesgrenze —
+  Mitternacht, UTC-Offset-Andersfälle; DD-13/AA-8); `recordStatisticsEvent`
+  spiegelt die REQ-050/051-Effekte (`roundStarted` ⇒ `total + 1`,
+  `roundCorrect` ⇒ `correct + 1`), gibt unveränderlich neue Werte zurück und
+  bewacht `correct ≤ total` je Tag; `sortDays` sortiert aufsteigend;
+  **Fenster (DD-17):** `pruneToWindow` hält genau 30 Tage inklusive heutigem
+  Tag (Grenztage inklusive/exklusiv), ohne Mutation des Eingabewerts;
+  **Wochen (DD-16):** `isoWeek`/`weekKeyOfDateKey` (Montagstart,
+  Wochen-Jahr — 2027-01-01 ⇒ 2026-W53), `aggregateWeeks` summiert je ISO-Woche
+  und erzeugt keine Wochen ohne Daten; Validierung/Laden: unbekannte oder
+  nicht-kalendrische Schlüssel, keine-Zahlen, `correct > total`, Null-Tage
+  ⇒ ignoriert/geklampft (DD-12).
+- **core (AppCore mit `FakeAudioEngine` + `FakeAppView` + `FakeStatisticsStore` +
+  `FakeClock`):** Flüsse S1–S10,
   Ablöse-Aufruf-Sequenzen, `startPending`, Stale-Vorbereitung, defekter
   Zielton-Abbruch, Meldungsschlüssel (inkl. REQ-031-Gründe), `noteUnavailable`,
   Abbruch-Regeln (REQ-064: Zähler unverändert, `startPending` verworfen,
@@ -1222,11 +1599,29 @@ vollständig bekannt.
   Start-Schutz bei < 2 spielbaren Tönen (kein Zähler-Reset), Umschaltung
   während Vorbereitung (Abschluss rechnet über denselben Filter und löst
   `startPending` mit dem gefilterten Vorrat auf), Wieder-Einschalten stellt
-  den vollen Vorrat wieder her.
+  den vollen Vorrat wieder her. **Statistik-Flüsse (v0.7):** S8 — nach
+  `roundStarted`/`roundCorrect`-Effekten wird exakt einmal
+  `recordStatisticsEvent + pruneToWindow + save` ausgeführt (freies Spiel
+  schreibt nichts, F6; ältere Tage fallen aus dem Fenster, DD-17); S9 — `onStatisticsToggled`/`onStatisticsBack`
+  flips `statisticsVisible` ohne jeden Maschinen-Dispatch/Zähler-Einfluss
+  (Session-Invarianz, REQ-067 AC2) und wechselt zwischen `renderStatistics`
+  (offen) und `renderStatistics` + `renderHeader` (Rückkehr); `renderKeyboard`
+  bleibt aus (DOM-Stabilität, §7.3 S9); S10 — Löschen nur nach
+  `onStatisticsClearConfirmed` (`clear`-Aufruf, danach leerer Bestand +
+  `renderStatistics`), Abbruch löscht nichts, Session-Zähler unberührt
+  (REQ-070 AC4); Backfill-Regression: nach Löschen bei offener Runde erzeugt
+  der nächste Erstversuch-Treffer keinen Throw und rekonstruiert den Starttag
+  (§11 Fall 20); S5 — Laden beim Sitzungsstart, `error` ⇒ leerer Bestand +
+  Meldung; DD-15 — `save`-Fehler ⇒ `statisticsSaveFailed` genau einmal,
+  auch bei mehreren Fehlversuchen; keine Meldung im Erfolgsfall.
 
 **Fakes:** `FakeAudioEngine` zeichnet `playNotes`/`stopPlayback`/`unlock`-
 Aufrufe auf (Stop-Zähler `stopPlaybackCalls`); `FakeAppView` zeichnet render-/
-`showMessage`-Aufrufe auf. Beide leben in `tests/` — die Verträge dazu stehen
+`showMessage`-Aufrufe auf; `FakeStatisticsStore` hält den Bestand im Speicher,
+zeichnet `load`/`save`/`clear`-Aufrufe auf und lässt sich in einen
+Fehlermodus schalten (`failNextSave`/`failLoad`) — DD-15-Fälle testbar;
+`FakeClock` liefert einen fest einstellbaren Zeitpunkt (Tagesgrenze DD-13).
+Alle leben in `tests/` — die Verträge dazu stehen
 in `core/types.ts`. Der DEV-Test-Adapter (`src/testing/test-adapter.ts`)
 exponiert neben dem bisherigen `playedOrders` zusätzlich einen `stopCount`-
 Zähler auf `window.__earTrainingTestAdapter` — bestehende `playedOrders`-
@@ -1237,7 +1632,10 @@ Konsumenten bleiben unverändert nutzbar.
 Test-Modus-Hook: `?test=1` nur in DEV/Preview-Builds (`import.meta.env.DEV`)
 aktiv — setzt einen seeded Zufall (deterministische Zieltonfolge) und ersetzt
 die Audio-Engine durch den Fake (audiofreie Assertions, architecture.md §10);
-das Produktions-Bundle bleibt unverändert.
+das Produktions-Bundle bleibt unverändert. Playwright erzeugt pro Test einen
+isolierten Browser-Kontext — das localStorage startet per Test leer
+(isolierte Statistik-Bestände); Statistik-spezifische Fahrten können vorab
+gezielt Seed-Einträge setzen.
 
 Kurzfahrten (Chromium):
 
@@ -1273,6 +1671,20 @@ Kurzfahrten (Chromium):
     Runde, Ziehung nur aus weißen Tönen; Wieder-Einschalten aktiviert die
     Schwarztasten wieder; Reload setzt die Checkbox auf eingeschaltet zurück
     (REQ-056, Session-only).
+11. Statistik-Ansicht öffnen/schließen (REQ-067): Statistik-Knopf sichtbar,
+    deutsche Beschriftung; Öffnen zeigt die Ansicht (Titel, Rückkehr-,
+    Löschen-Knopf), Rückkehr-Knopf kehrt zur Hauptansicht zurück; eine vor
+    dem Öffnen gestartete offene Runde bleibt nach Rückkehr unverändert
+    offen (Zähler/Feedback unverändert — Session-Invarianz, REQ-067 AC2).
+12. Balkendiagramm + Persistenz (REQ-068/069): nach Spielstart und
+    Erstversuch-Treffer zeigt die Ansicht eine Wochengruppe mit zwei Balken
+    („richtig erkannt" 1, „insgesamt" 2), deutscher Wochenbeschriftung
+    („KW …", Kalenderwochen-aria-label) und Zeitraum; Leeransicht ohne
+    Bestand (Meldung statt leerem Diagramm, F7); Reload ⇒ Werte bleiben
+    (REQ-069 AC2).
+13. Löschen mit Bestätigung (REQ-070): Löschen-Knopf zeigt Inline-Bestätigung;
+    Abbrechen löscht nichts; Bestätigen ⇒ Leeransicht, Session-Zähler
+    unverändert; Reload ⇒ Bestand bleibt leer (dauerhaft, REQ-070 AC2).
 
 ### 12.3 Manuelle/gerätebezogene Verifikation (nicht automatisierbar)
 
@@ -1287,7 +1699,7 @@ Kurzfahrten (Chromium):
 | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `npm run build` | tsc (strict) + Vite-Build inkl. Manifest-Erzeugung; schlägt fehl bei Konventions-/Doppelbelegungsverstößen der MP3-Namen (OF-R2-1-Bestätigung, sobald reale Dateien vorliegen) |
 | `npm run test`  | Vitest-Einheitstests — Übergangstabelle, Erstversuch-Regel, Zählregeln, Validierung, Kern-Flüsse mit Fakes                                                                     |
-| `npm run e2e`   | Playwright-Kurzfahrten — S1–S4, Session-Reset, Pointer-Verhalten                                                                                                               |
+| `npm run e2e`   | Playwright-Kurzfahrten — S1–S10, Session-Reset, Pointer-Verhalten, Statistik-Ansicht/-Persistenz/-Löschen                                                                      |
 
 ---
 
@@ -1319,18 +1731,22 @@ Kurzfahrten (Chromium):
 | REQ-050/051 (Zähler)                                                                            | §5 (`advanceCounters`, Ereignis-Regeln), §4.5 (Effekte)                                                                                                                                               |
 | REQ-052 (Zähler-Anzeige)                                                                        | §9.1/§9.4 (feste Kopfzeile, unmittelbare Updates)                                                                                                                                                     |
 | REQ-053 (Quote, Kann)                                                                           | §5 (`accuracyPercentage`, Neutral-Element)                                                                                                                                                            |
-| REQ-056 (Session-only)                                                                          | §5, §7.1 (kein Storage im Code), §12.2 (6)                                                                                                                                                            |
+| REQ-056 (Session-only)                                                                          | §5 (präzisiert: Ausnahme Statistik REQ-069), §7.1, §12.2 (6)                                                                                                                                          |
 | REQ-060 (Deutsch) / NFR-007 (Meldungen)                                                         | §7.2 (`MessageKey`), §9.4, `ui/texts.ts`                                                                                                                                                              |
 | REQ-061 (responsive, Scroll, Landscape)                                                         | §9.1/§9.2 (overflow, Mindestbreite)                                                                                                                                                                   |
 | REQ-062/063 (Beschriftung/Toggle)                                                               | §9.2, §7.3 (`labelsVisible`)                                                                                                                                                                          |
 | REQ-064 (Spiel abbrechen per Schaltfläche — Nutzerwunsch 2026-10-31)                            | §7.2 (`onGameAbort`), §7.3 S6, §8 (Abbruch-Zeilen), §9.1/§9.4 (`#game-abort`, D1/D2), §11 (12–13), DD-10                                                                                              |
 | REQ-065 (Halten und Loslassen im freien Spiel — Nutzerwunsch 2026-10-31)                        | §4.4/§4.5 (`stopPlayback`-Effekt), §6.2 (D8), §7.3 S1/S3, §8, §9.3 (Release-Erkennung), DD-10                                                                                                         |
 | REQ-066 (Halbtöne einbeziehbar/abwählbar — Nutzerwunsch 2026-10-31)                             | §4.1 (`isBlackKey`), §7.1 (`halftonesIncluded`), §7.2 (`onHalftonesToggled`), §7.3 S7, §8 (Umschalter-Zeilen), §9.1/§9.2 (Checkbox, deaktivierte Schwarztasten), §11 (3, 14), §12 (Unit + E2E), DD-11 |
+| REQ-067 (Statistik-Ansicht per Knopf — Nutzerwunsch 2026-11-01)                                 | §7.1 (`statisticsVisible`), §7.2 (`onStatisticsToggled`/`onStatisticsBack`), §7.3 S9, §9.1/§9.5, §12 (Unit + E2E 11), DD-14 (Ansicht statt Popup: §9.5)                                               |
+| REQ-068 (Balkendiagramm Wochenansicht, 30-Tage-Fenster — Nutzerwunsch 2026-11-01, G2/G3)        | §5.1 (`StatisticsWeek`/`aggregateWeeks`/`pruneToWindow`/`localDateKey`), §9.5 (DOM/SVG-Balken, Wochenlabels, Leeransicht), §12 (statistics-Unit, E2E 12), DD-16/DD-17                                 |
+| REQ-069 (Persistenz im Browser — Nutzerwunsch 2026-11-01)                                       | §5.1/§5.2 (Vertrag + `LocalStatisticsStore`), §7.3 S5/S8, §11 (15–16), §12 (Unit + E2E 12), DD-12/DD-13/DD-15                                                                                         |
+| REQ-070 (Löschen mit Bestätigung — Nutzerwunsch 2026-11-01)                                     | §5.2 (`clear`), §7.1 (`statisticsClearPending`), §7.2 (`onStatisticsClearRequested`/`Confirmed`/`Cancelled`), §7.3 S10, §9.5 (Inline-Bestätigung), §11 (17), §12 (E2E 13), DD-14                      |
 | NFR-001 (Browser-Matrix)                                                                        | §12.2 (Chromium-E2E) + §12.3 (manuell übrige Ziele)                                                                                                                                                   |
 | NFR-002 (≤ 200 ms)                                                                              | §6.2/§6.3 (Vor-Dekodierung, DD-2), §12.3                                                                                                                                                              |
 | NFR-003 (Offline, Kann)                                                                         | §4.3/DD-9 (Precache der Assets), architecture.md §8                                                                                                                                                   |
 | NFR-004 (Touch-Ergonomie)                                                                       | §9.2 (44 px, Scroll statt Verkleinern), §12.3                                                                                                                                                         |
-| NFR-005 (autark zur Laufzeit)                                                                   | §3 (kein Laufzeit-Netzwerk außer statische Assets aus dem Precache), §7 (kein Storage)                                                                                                                |
+| NFR-005 (autark zur Laufzeit)                                                                   | §3 (kein Laufzeit-Netzwerk außer statische Assets aus dem Precache), §5.2 (Persistenz nur browserlokal — kein Server, kein Konto), §7.2                                                               |
 | NFR-006 (Tondaten erweiterbar)                                                                  | §4.3 (Manifest-Regeneration), DD-9                                                                                                                                                                    |
 | NFR-007 (verständliche deutsche Meldungen)                                                      | §7.2, §9.4, §11                                                                                                                                                                                       |
 
@@ -1338,24 +1754,34 @@ Kurzfahrten (Chromium):
 
 ## 14. Synchronisation der Doku-Trilogie und offene Punkte
 
-- **requirements.md v0.6 bleibt Quelle des erwarteten Verhaltens**; dieses
+- **requirements.md v0.8 bleibt Quelle des erwarteten Verhaltens**; dieses
   Design erzeugt keine neuen Anforderungen. Die Annahmen A-2, A-3, A-10, A-11,
   A-12 und AA-1…AA-4 aus architecture.md §13.1 sind übernommen; **A-4 (und
   OF-5) sind durch den Nutzerentscheid 2026-10-31 überholt** (REQ-042:
   Tastenton-Priorität beim Drücken, Zielton beim Loslassen — kein
-  Zielton-Vergleich mehr). AA-2 ist in §8 präzisiert (Ablöse in beide
+  Zielton-Vergleich mehr); **OF-7/A-6 sind teilweise überholt** (Nutzerwunsch
+  2026-11-01: die Statistik-Daten sind die ausdrückliche Ausnahme der
+  Session-Regel, REQ-069). AA-2 ist in §8 präzisiert (Ablöse in beide
   Richtungen: Drücken und Loslassen); die **Nutzerentscheidungen D1–D10**
   (requirements.md §3.3: Abbrechen-Knopf REQ-064, Halten/Loslassen im freien
   Spiel REQ-065, Monophonie ohne Polyphonie) sind als Arbeitsentscheidungen
   übernommen (D10 konkretisiert DD-10); die **Entscheidungen E1–E8**
   (requirements.md §3.4: Halbtöne-Umschalter REQ-066) sind als
-  Arbeitsentscheidungen übernommen (E2–E4 konkretisieren §7.3 S7/DD-11).
-- **architecture.md v0.7** gleicht den Fluss S7, die Übergangstabelle §6, §3,
-  §9, AA-7 und §14 an den Halbtöne-Nutzerwunsch an; architecture.md v0.6 hatte
-  die Flüsse S1/S3/S6, §6 und AA-5/AA-6 an Abbrechen-Knopf und freies
-  Halten/Loslassen angeglichen. Komponenten, Schichtung, Technologie- und
-  Engine-Verträge bleiben unverändert. Die Code-Level-Entscheidungen dazu
-  trifft dieses Design (§4.1, §7.2, §7.3 S7, §9.1/§9.2, DD-11).
+  Arbeitsentscheidungen übernommen (E2–E4 konkretisieren §7.3 S7/DD-11); die
+  **Entscheidungen F1–F8** (requirements.md §3.5, Nutzerwunsch 2026-11-01:
+  Statistik REQ-067–070) sind als Arbeitsentscheidungen übernommen — F4 DD-14,
+  F6 §5.1/S8, F7 §9.5 — und der **Nutzerentscheid G1–G4** (requirements.md
+  §3.6, 2026-11-01) schließt die offenen Fragen: G2 (Wochenansicht) →
+  §5.1/§9.5/DD-16, G3 (30-Tage-Fenster) → §5.1/S5/S8/DD-17, G4 (localStorage
+  bestätigt) → §5.2/E10, G1 (integrierte Ansicht bestätigt) → §9.5/E11.
+- **architecture.md v0.9** annotiert E10/E11 als nutzerbestätigt, ergänzt E13
+  (Wochenansicht + 30-Tage-Fenster), schließt OF-A-7 und gleicht S5/S8/§8/§9
+  an; architecture.md v0.8 ergänzte die Statistik-Komponenten (Statistik-Verlauf,
+  Statistik-Speicher, Statistik-Ansicht), die Flüsse S8–S10, das Datenmodell mit
+  Schema-Version, E10–E12, AA-8 und OF-A-7; die früheren Erweiterungen (v0.7:
+  S7/AA-7; v0.6: S1/S3/S6, AA-5/AA-6) bleiben unverändert. Die Code-Level-
+  Entscheidungen dazu trifft dieses Design (§3.1, §5.1/§5.2, §7.1/§7.2/§7.3
+  S8–S10, §9.1/§9.5, DD-12–DD-15).
 - **Künftige Implementierung nutzt englische Identifikatoren** (Nutzeranforderung
   2026-10-31, DD-8 revidiert): Anforderungen/Architektur benennen Fachbegriffe
   deutsch („Zielton“, „Tonumfang“, „Zähler“) — die Zuordnung zu Code-Namen
@@ -1364,13 +1790,14 @@ Kurzfahrten (Chromium):
   davon nicht berührt.
 - **Offene Punkte (fortgeführt, nicht blockierend):**
 
-| ID              | Punkt                                                                  | Status im Design                                                                                                                                                     |
-| --------------- | ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| OF-R2-1         | MP3-Benennung & deutsche Notennamen anhand realer Dateien verifizieren | Build-Skript prüft Konvention/Doppelbelegung (DD-9); `npm run build` bestätigt sie, sobald Dateien in `public/assets/` liegen; Abweichung ⇒ REQ-021/A-2/A-3 anpassen |
-| OF-A-3          | Gesamtbereich der Tondaten                                             | ergibt sich aus dem Manifest; Design ist davon unabhängig (DD-2-Schwellwert relativ zur Manifestgröße)                                                               |
-| OF-A-6          | Rückfalloption Audio-Library (Howler.js)                               | `AudioEngine`-Schnittstelle hält die Austauschstelle offen; nur bei Gerätetest-Problemen aktivieren (§12.3)                                                          |
-| OF-A-5          | Physische Tastatur                                                     | out of scope (nur Maus/Touch gemäß Scope)                                                                                                                            |
-| OF-A-2 / OF-A-4 | Pausenlänge / Lazy-Schwellwert                                         | **hier entschieden** (DD-1: 0,4 s; DD-2: 24 Töne)                                                                                                                    |
+| ID              | Punkt                                                                  | Status im Design                                                                                                                                                               |
+| --------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| OF-R2-1         | MP3-Benennung & deutsche Notennamen anhand realer Dateien verifizieren | Build-Skript prüft Konvention/Doppelbelegung (DD-9); `npm run build` bestätigt sie, sobald Dateien in `public/assets/` liegen; Abweichung ⇒ REQ-021/A-2/A-3 anpassen           |
+| OF-R3-1         | Offene Statistik-Nutzerfragen bestätigen (requirements.md §3.5/§9)     | Defaults F1/F2/F3/F5 hier umgesetzt (Ansicht statt Popup §9.5, Tages-Balken §5.1, unbegrenzt aufsteigend, localStorage §5.2/DD-12); Nutzerabweichung ⇒ §5.1/§5.2/§9.5 anpassen |
+| OF-A-3          | Gesamtbereich der Tondaten                                             | ergibt sich aus dem Manifest; Design ist davon unabhängig (DD-2-Schwellwert relativ zur Manifestgröße)                                                                         |
+| OF-A-6          | Rückfalloption Audio-Library (Howler.js)                               | `AudioEngine`-Schnittstelle hält die Austauschstelle offen; nur bei Gerätetest-Problemen aktivieren (§12.3)                                                                    |
+| OF-A-5          | Physische Tastatur                                                     | out of scope (nur Maus/Touch gemäß Scope)                                                                                                                                      |
+| OF-A-2 / OF-A-4 | Pausenlänge / Lazy-Schwellwert                                         | **hier entschieden** (DD-1: 0,4 s; DD-2: 24 Töne)                                                                                                                              |
 
 ---
 
@@ -1384,3 +1811,5 @@ Kurzfahrten (Chromium):
 | 0.4     | 2026-10-31 | **Nutzerentscheid 2026-10-31 — Tastenton-Priorität (REQ-042 überarbeitet, A-4/OF-5 überholt):** (1) Neues Maschinen-Ereignis `keyReleased` (§4.4): bei offener Runde `playNotes([targetNote])` (Zustand/Zähler unverändert), im `idle` keine Effekte; Übergangstabelle §4.5 und Diagramm ergänzt. (2) Alle Versuchs-Aufträge einstellig: `playNotes([attempt])` beim Drücken (auch beim korrekten Versuch — die Drei-Ton-Folge `[target, attempt, next]` entfällt), Zielton-Wiederholung beim Loslassen (§4.4/§4.5, §7 S3). (3) §6.2: Ablöse gilt auch für die Zielton-Wiederholung; Drücken/Loslassen-Sequenzdiagramm ersetzt den Korrekt-Versuch-Fall; Slot-Sequenz bleibt als Engine-Infrastruktur, liegt im Normalfluss brach (DD-5). (4) §7.2 Vertrag `AppCore.onKeyRelease`; §7.3/§3.2/§8 ergänzt (Release-Zeilen, Ablöse in beide Richtungen). (5) §9.3: Release-Erkennung über Window-`pointerup`/`pointercancel` + Set gehaltener Pointer-Ids, Wiederholung erst beim letzten Kontakt; `setPointerCapture`-Alternative verworfen. (6) §11: Zeilen 4/5 aktualisiert, neue Randfälle 6 (schnelles Loslassen vs. Dekodier-Puffer — akzeptiert) und 7 (Loslassen nicht verfügbarer Taste). (7) §13 Traceability REQ-042 aktualisiert; §14 Sync auf requirements v0.4/architecture v0.5 angehoben. Verifikation: tsc strict grün, 64/64 Vitest (8 neue `keyReleased`-/Release-Tests), e2e grün.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | 0.5     | 2026-10-31 | **Nutzerwunsch 2026-10-31 — Abbrechen-Knopf (REQ-064) + Halten/Loslassen im freien Spiel (REQ-065); Basis requirements v0.5/architecture v0.6, Entscheidungen D1–D10:** (1) Maschinen-Effekt `{ kind: 'stopPlayback' }` neu (§4.4): `keyReleased` im `idle` erzeugt ihn (Ton verstummt beim Lösen des letzten Kontakts, kein zusätzlicher Ton — REQ-065 AC2, D10); offene Runde unverändert (`playNotes([targetNote])`, D9); Übergangstabelle/Diagramm §4.5 aktualisiert. (2) Vertrag `AppCore.onGameAbort()` (§7.2) + late-bound Handler `onGameAbort` (§3.2/§3.3, Kompositionsreihenfolge unverändert); Kern-Fluss **S6 — Spiel abbrechen** (§7.3): Guard (defensiver No-op im `idle` ohne `startPending`), `startPending = false` vor dem Dispatch, `gameEnded` (effektfrei, Feedback über Rückkehr ins freie Spiel gelöscht, Zähler unverändert, keine neue Runde, kein Dialog), danach **direkt** `engine.stopPlayback()` — bewusst kein Maschinen-Effekt und kein `unlock()`; Begründung in **DD-10** (Abbruch-Stopp = kein Wiedergabe-Auftrag, DD-5 deckt Aufträge ab; Präzedenzfall Tonumfang-Wechsel S4). (3) Abbrechen-Button `#game-abort` (§9.1/§9.4, D1/D2): dauerhaft gerendert neben dem Start-Button, Beschriftung „Spiel abbrechen“ (`ui/texts.ts`), `disabled` iff keine Runde offen **und** kein `startPending` — abgeleitet im `renderHeader` aus `game.phase + startPending` (DD-4), `disabled`-Attribut als zugänglicher Disabled-Zustand. (4) §7.3 S1 zu „Halten und Loslassen im freien Spiel“ erweitert (Drücken = `playNotes([note])` mit Ablöse, monophon D7; Lösen des letzten Kontakts → `stopPlayback`; Druck + sofortiges Lösen ohne nachstartenden Ton, D8); S3 Idle-Fall angeglichen. (5) §8: Lösen-im-freien-Spiel-Zeile auf Stopp umgestellt; drei Abbruch-Zeilen (offene Runde / `startPending` / No-op). (6) §11 Randfälle 12 (Abbrechen während Vorbereitung — danach startet nichts, D4/D6) und 13 (Abbrechen ohne laufendes Spiel — No-op). (7) §6.1/§6.2: `stopPlayback`-Verweis um Abbruch/freies Lösen ergänzt. (8) Teststrategie §12: Unit-Fälle für Abbruch- und Stopp-Regeln; E2E-Fahrten 8 (Abbrechen-Knopf) und 9 (freies Halten/Loslassen, Regression offene Runde); Test-Adapter exponiert zusätzlich `stopCount` auf `window.__earTrainingTestAdapter` (bestehende `playedOrders`-Konsumenten unangetastet). Engine bleibt unverändert; Traceability REQ-064/REQ-065 (§13), §14 Sync auf requirements v0.5/architecture v0.6 angehoben. **Review-Korrektur (Code-Review 2026-10-31):** §9.3 Loslassen-Beschreibung angeglichen — Lösen im freien Spiel stoppt den klingenden Tastenton (REQ-065 AC2/D10) statt „wirkungslos".                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | 0.6     | 2026-10-31 | **Nutzerwunsch 2026-10-31 — Halbtöne-Umschalter (REQ-066); Basis requirements v0.6/architecture v0.7, Entscheidungen E1–E8 (requirements.md §3.4):** (1) Domäne §4.1: `BLACK_NOTE_NAMES` + `isBlackKey` als **einziger Owner** der Schwarz-/Weiß-Klassifikation (A-3/AA-1) — genutzt vom zentralen Kern-Filter und von der Tastatur („weiß" = `!isBlackKey(note)`, view-lokales `WHITE_NOTE_NAMES` entfällt); §3.1/§3.2 aktualisiert. (2) SessionState §7.1 um `halftonesIncluded` erweitert (Owner Kern, Standard true, nicht persistiert REQ-056). (3) Vertrag §7.2: `AppCore.onHalftonesToggled()` (Flip-Muster wie `onLabelsToggled`; late-bound Handler §3.2/§3.3, Kompositionsreihenfolge unverändert); `MessageKey` unverändert — der AC5-Fall wiederverwendet `tooFewPlayableNotes`. (4) Kern-Fluss **S7 — Halbtöne-Einbezug umschalten** (§7.3, E2–E4): `unlock()` (Checkbox-Klick = Nutzergeste) → Flip → bei offener Runde `gameEnded` (Übergangsphase = freies Spiel, DD-6-Analogon) → **zentraler Filter** (Bereich ∩ verfügbar ∩ nicht-defekt ∩ Halbtöne-Einbezug) → `renderHeader` + `renderKeyboard` (Signatur umfasst die Umschaltung) → `stopPlayback()` (S4-Präzedenzfall: jeder tatsächliche Konfigurationswechsel stoppt) → bei offener Runde synchron `gameStarted` mit dem gefilterten Vorrat (A-11: Zähler-Reset im Übergang) bzw. bei < 2 spielbaren Tönen Start-Schutz-Meldung `tooFewPlayableNotes` ohne Zähler-Reset (E5); im freien Spiel nur Anpassung, kein Start; **keine erneute Vorbereitung** (Begründung: `prepareRange` enumeriert stets den vollen Bereich, der Puffer-Cache hält alle Töne — AA-7); laufende Vorbereitung: der Abschluss-Handler rechnet über denselben zentralen Filter neu und löst `startPending` mit dem gefilterten Vorrat auf; No-op unmöglich (Flip-Muster: programmatisches Re-Sync feuert kein `change`). Begründung in **DD-11** (synchroner Neustart ohne erneute Vorbereitung; verworfene Alternative: `startPending` + erneutes `beginPreparation` — unnötiger async-Hop plus Re-Präparation gecacheter Puffer). (5) Maschine ausdrücklich **unverändert** (DD-7): §4.4/§4.5 um den Hinweis ergänzt, dass die Umschaltung kein Maschinen-Ereignis ist (Kern komponiert `gameEnded` + `gameStarted` wie beim Tonumfang-Wechsel). (6) §8 um drei Umschalter-Zeilen ergänzt (offene Runde / freies Spiel / laufende Vorbereitung). (7) §9.1: Checkbox `#halftones-toggle` nach dem oberen Select (REQ-063-Muster, Standard angehakt, nicht persistiert REQ-056); §9.2: Deaktivierung als reine Render-Ableitung `button.disabled = isBlackKey(note) && !session.halftonesIncluded` (DD-4), Klasse `deactivated` (Dimmen) bewusst verschieden von `unavailable` (REQ-020 AC2 bleibt bedienbar mit Meldung), Präzedenz deaktiviert vor `unavailable`, Struktur-Signatur (`computeSignature`) um Umschalter-Bit erweitert (Randfall: alle Schwarztasten ladefehlerhaft); Delegations-Handler verwirft Kontakte auf deaktivierten Tasten vor der Verfolgung („keine Reaktion auf Zeigereingriff", AC3 — die native Sperre unterdrückt den im Container ankommenden `pointerdown` nicht). (8) §11: Fall 3 um Halbtöne-Abwahl ergänzt; neuer Fall 14 (Halbtöne abgewählt ⇒ < 2 spielbare Töne: Runde endet im freien Spiel, Start unterbleibt mit Meldung, Zähler bleiben; akzeptierter Randfall: `onNoteError` einer Schwarztaste bei Abwahl zeigt die bestehende Meldung — Ursache Dateifehler bleibt wahrheitsgetreu). (9) §12.1: Unit-Tests Kern (E1–E5), Maschinen-Regression weiß-only-Pool (DD-7), `isBlackKey`-Wahrheitstabelle; §12.2: E2E-Kurzfahrt 10 „Halbtöne-Umschalter (REQ-066)". (10) §13 REQ-066; §14 Sync auf requirements v0.6/architecture v0.7 angehoben. Maschine, Engine und Komponentengrenzen unverändert. **Deployment-Fix (2026-11-01):** MP3-URLs des Tondaten-Katalogs (und des Test-Adapters) auf `import.meta.env.BASE_URL` umgestellt — `filePath` war ein fester Root-Absolutpfad (`/assets/…`) und lud unter Sub-Verzeichnis-Deployments (`base: '/gehoerbildung/'`) alle Töne falsch (404 ⇒ REQ-020-Meldung, zuletzt „F4"); E2E-URLs (`APP_URL`, webServer-Prüfung) auf die Basis-Präfixe angeglichen; §4.3/DD-9 Formulierungen angepasst. **iOS-Fix (2026-11-01):** §6.4 — Engine hört auf Dokument-Ebene auf `pointerup`/`touchend`/`click` (WebKit-Aktivierungsereignisse; `pointerdown` wird von iOS nicht zuverlässig anerkannt) und ersetzt den vor der Geste erstellten Context deterministisch beim ersten `unlock()` synchron in der Geste (iOS-WebKit kann vor-Geste-Contexts nach Resume als `running` melden und stumm halten); Resume-Fehlschläge markieren den Kontext zusätzlich für die Ersetzung. Puffer-Cache bleibt nutzbar. **iOS-Callout-Fix (2026-11-01):** `-webkit-touch-callout: none` auf `#keyboard` (§9.2) unterdrückt den iOS-„Kopieren“-Dialog beim langen Antippen der Notennamen. |
+| 0.7     | 2026-11-01 | **Nutzerwunsch 2026-11-01 — Statistik-Funktion (REQ-067–070); Basis requirements v0.7/architecture v0.8, Entscheidungen F1–F8 (requirements.md §3.5) und E10–E12/AA-8 (architecture.md):** (1) Neue Module (§3.1/§3.2): Statistik-Verlauf `domain/statistics/statistics.ts` (rein, §5.1: `StatisticsDay`, `localDateKey` lokale Zeitzone AA-8, `recordStatisticsEvent` als Projektion der REQ-050/051-Zählregeln, `sortDays` aufsteigend F3, Validierung), Statistik-Speicher `infrastructure/statistics-storage.ts` (§5.2: `LocalStatisticsStore` implementiert den `StatisticsStore`-Vertrag aus `core/types.ts` über localStorage — einziger localStorage-Kenner, E10; Schema `{ version: 1, days: { [dateKey]: { total, correct } } }` unter `gehoerbildung.statistik.v1`; Reparatur statt Migration, DD-12; Fehler als Resultat, kein Throw), Statistik-Ansicht `ui/statistics-view.ts` (§9.5: Balkendiagramm ohne Chart-Library E12, Rückkehr-/Löschen-Knopf, Leeransicht F7, Inline-Bestätigung DD-14). (2) `core/types.ts`: `StatisticsStore`/`StatisticsLoadResult`/`StatisticsSaveResult`, `SessionState.statisticsVisible` + `statisticsClearPending` + `statistics`, `AppView.renderStatistics`, `MessageKey.statisticsSaveFailed`, `AppCore.onStatisticsToggled/onStatisticsBack/onStatisticsClearRequested/onStatisticsClearConfirmed/onStatisticsClearCancelled`; `AppCoreDependencies` um `statisticsStore` + injizierbare `clock` erweitert (AA-8/DD-13). (3) Kern-Flüsse: S5 um Statistik-Laden ergänzt (Fehler ⇒ leer + Meldung); **S8** — Tagesstatistik schreiben unmittelbar nach jeder Zähler-Änderung (F6; freies Spiel schreibt nichts; `save`-Fehler ⇒ `statisticsSaveFailed` max. 1×/Sitzung, DD-15); **S9** — Statistik-Ansicht öffnen/schließen als reine `statisticsVisible`-Umschaltung ohne jeden Maschinen-/Zähler-Einfluss (Session-Invarianz, REQ-067 AC2); **S10** — Löschen mit Inline-Bestätigung (REQ-070: Abbrechen löscht nichts, Bestätigen ⇒ `clear` + Leeransicht, Session-Zähler unberührt). (4) §9.1 DOM-Gerüst: `#statistics-toggle`, `#statistics-view`-Bereich (Titel, `#statistics-back`, `#statistics-clear`, Inline-Bestätigung `#statistics-confirm`, Diagramm `#statistics-chart`, Leeransicht `#statistics-empty`). (5) Neue DD-12–DD-15 (Schema/Reparatur, lokale Tagesgrenze mit injizierbarer Uhr, Inline-Bestätigung statt `window.confirm`, Speicherfehler-Meldung max. 1×/Sitzung); §2 (Uhr/Statistik-Speicher als injizierte Abhängigkeiten). (6) §11 Randfälle 15–19 (Speicherfehler, beschädigter Bestand, Löschen-Abbruch, Mitternachts-Tagwechsel, Statistik-Ansicht bei offener Runde). (7) §12: statistics-Unit (FakeClock/FakeStatisticsStore), Statistik-Kern-Flüsse S8–S10, E2E-Fahrten 11–13 (Ansicht/Session-Invarianz, Balkenwerte + Reload-Persistenz, Löschen mit Bestätigung), localStorage-Reset im E2E-Setup. (8) §13 Traceability REQ-067–070, REQ-056/NFR-005 präzisiert; §14 Sync auf requirements v0.7/architecture v0.8 angehoben, OF-R3-1 aufgenommen. (9) Review-Runde 2026-11-01 (code-reviewer) eingearbeitet: `onStatisticsClearCancelled` in Vertrags-/Fluss-Listen ergänzt; Mitternachts-Semantik verbindlich auf **Starttag der Runde** festgelegt (`openRoundDateKey` — design §7.3 S8-Pseudocode, §11 Fall 18, architecture AA-8 synchronisiert); Meldungsbereich bleibt in der Statistik-Ansicht sichtbar (§9.5 — REQ-069 AC4); Boot-Guard für `window.localStorage` in main.ts dokumentiert (§5.2); beschädigtes JSON ⇒ ok/leer statt error (§5.2, §11 Fall 16 präzisiert); sichtbare Legende (§9.5); S9-Renderregel ohne `renderKeyboard` präzisiert; §12.2 E2E-Isolation korrekt beschrieben.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+| 0.8     | 2026-11-01 | **Nutzerentscheid 2026-11-01 — Wochenansicht, 30-Tage-Fenster, localStorage bestätigt (requirements.md §3.6 G1–G4; architecture v0.9 E13):** (1) Domäne §5.1 erweitert: `STATISTICS_WINDOW_DAYS`/`pruneToWindow` (G3 — Anzeige und Speicherbestand nutzen dasselbe 30-Tage-Fenster; Pruning beim Laden S5 und Schreiben S8), `isoWeek`/`weekKeyOfDateKey`/`StatisticsWeek`/`aggregateWeeks` (G2 — ISO-8601, Wochen-Jahr „YYYY-Www“, Montagstart; keine Wochen ohne Daten); die frühere unbegrenzte F3-Historie ist durch das Fenster ersetzt. (2) §7.3: S5 lädt + prunt, S8 schreibt den geprunten Bestand („recordStatisticsEvent + pruneToWindow + save“); Runden-Starttag-Zuordnung unverändert (§11 Fall 18). (3) §9.5: Wochenansicht — Gruppen je KW mit „KW 44“ + kompaktem Zeitraum (de-DE), aria-label „Kalenderwoche 44 (26.10.–1.11.2026): …“; Legende unverändert. (4) Neue **DD-16** (ISO-8601-Aggregation; verworfen: Kalender-Jahr-Spalten, Intl-Week-Option) und **DD-17** (Fenster mit Pruning beim Speichern; verworfen: nur Anzeige-Begrenzung, Pruning im Adapter/View). (5) §12: statistics-Unit um Fenster-/Wochen-Funktionen erweitert, Kern-S8-Tests um Pruning, E2E-Fahrt 12 auf Wochengruppen umgestellt. (6) §13 Traceability REQ-068/REQ-069 aktualisiert; §14 Sync auf requirements v0.8/architecture v0.9 (G1–G4, E13, OF-A-7 geschlossen).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |

@@ -2,8 +2,9 @@ import type { CounterState } from '../domain/counters/counters';
 import type { Feedback, GameState } from '../domain/game/game-machine';
 import type { Note, NoteName } from '../domain/music/note';
 import type { PitchRange } from '../domain/music/pitch-range';
+import type { StatisticsData } from '../domain/statistics/statistics';
 
-export type { CounterState, Feedback, GameState, Note, NoteName, PitchRange };
+export type { CounterState, Feedback, GameState, Note, NoteName, PitchRange, StatisticsData };
 
 /**
  * User-facing message categories (NFR-007). The core only names the key; the
@@ -14,7 +15,8 @@ export type MessageKey =
   | 'rangeTooShort'
   | 'noteUnavailable'
   | 'gameAbortedTargetUnavailable'
-  | 'tooFewPlayableNotes';
+  | 'tooFewPlayableNotes'
+  | 'statisticsSaveFailed'; // REQ-069 AC4 — storage read/write error (DD-15, max. 1x/session)
 
 /** Result of preparing a range: notes whose load/decode failed (REQ-020 AC2). */
 export interface RangePreparation {
@@ -54,6 +56,30 @@ export interface NoteCatalog {
 }
 
 /**
+ * Injected time source (AA-8/DD-13): the local day boundary of the statistics
+ * must be deterministic in tests, exactly like the randomness (AA-4).
+ */
+export type Clock = () => Date;
+
+/** Result of a statistics persistence operation (DD-15 — no throws). */
+export type StatisticsSaveResult = { readonly kind: 'ok' } | { readonly kind: 'error' };
+
+/** Result of loading the statistics history (DD-12 — errors degrade to empty). */
+export type StatisticsLoadResult =
+  { readonly kind: 'ok'; readonly data: StatisticsData } | { readonly kind: 'error' };
+
+/**
+ * Persistence boundary for the statistics history (REQ-069, E10). The app
+ * core knows only this contract; `infrastructure/statistics-storage.ts`
+ * implements it over localStorage and is the ONLY localStorage knower.
+ */
+export interface StatisticsStore {
+  load(): StatisticsLoadResult;
+  save(data: StatisticsData): StatisticsSaveResult;
+  clear(): StatisticsSaveResult; // REQ-070: permanently empty the history
+}
+
+/**
  * Full session state; each field has exactly one owner (design.md §7.1).
  * Rebuilt immutably per event; derived display values are never stored.
  */
@@ -66,6 +92,18 @@ export interface SessionState {
   /** Halftones (black keys) included (REQ-066); default true, not persisted (REQ-056). */
   readonly halftonesIncluded: boolean;
   readonly startPending: boolean;
+  /**
+   * Statistics view instead of the main view (REQ-067, E11); default false.
+   * Pure core display state — never a machine state (flow S9).
+   */
+  readonly statisticsVisible: boolean;
+  /**
+   * Inline delete confirmation of the statistics view is open (REQ-070 AC1,
+   * DD-14); default false — a pure render derivation, like `startPending`.
+   */
+  readonly statisticsClearPending: boolean;
+  /** Cumulative statistics day values loaded from the store (REQ-069). */
+  readonly statistics: StatisticsData;
 }
 
 /** Render boundary: the view derives everything from the session state (DD-4). */
@@ -74,6 +112,8 @@ export interface AppView {
   renderHeader(session: SessionState): void;
   /** Renders the keyboard; called only on structural changes (DOM stability). */
   renderKeyboard(session: SessionState): void;
+  /** Renders the statistics view visibility, chart and confirm mode (REQ-067/068/070). */
+  renderStatistics(session: SessionState): void;
   /** Shows one German message; it stays until the next message (NFR-007). */
   showMessage(key: MessageKey, note?: Note): void;
 }
@@ -119,4 +159,18 @@ export interface AppCore {
    * unavailability (AC2/AC3).
    */
   onHalftonesToggled(): void;
+  /**
+   * Statistics button (REQ-067, flow S9, E11): shows the statistics view
+   * instead of the main view. Never a machine event — game state, counters,
+   * startPending and playback stay untouched (session invariance, AC2).
+   */
+  onStatisticsToggled(): void;
+  /** Back button of the statistics view (REQ-067 AC1): returns to the main view. */
+  onStatisticsBack(): void;
+  /** Delete button (REQ-070 AC1): opens the inline confirmation (DD-14). */
+  onStatisticsClearRequested(): void;
+  /** Confirmed delete (REQ-070 AC2/AC3): permanently clears the store, then empty view. */
+  onStatisticsClearConfirmed(): void;
+  /** Cancelled delete (REQ-070 AC1): closes the confirmation without clearing. */
+  onStatisticsClearCancelled(): void;
 }

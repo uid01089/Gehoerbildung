@@ -10,6 +10,7 @@ import {
   rangeControlLabel,
   rangeSeparator,
   startGameLabel,
+  statisticsToggleLabel,
   upperBoundAriaLabel,
 } from './texts';
 
@@ -25,6 +26,7 @@ export interface ControlsViewDependencies {
   readonly upperSelectElement: HTMLSelectElement;
   readonly startButtonElement: HTMLButtonElement;
   readonly abortButtonElement: HTMLButtonElement;
+  readonly statisticsToggleButtonElement: HTMLButtonElement;
   readonly labelsToggleElement: HTMLInputElement;
   readonly labelsToggleTextElement: HTMLElement;
   readonly halftonesToggleElement: HTMLInputElement;
@@ -38,6 +40,7 @@ export interface ControlsViewDependencies {
     onRangeSelected(range: PitchRange): void;
     onLabelsToggled(): void;
     onHalftonesToggled(): void;
+    onStatisticsToggled(): void;
   };
 }
 
@@ -46,7 +49,8 @@ export interface ControlsViewDependencies {
  * per manifest tone), the halftones toggle (REQ-066 AC1 — black-key inclusion,
  * session-only), the start button (label derived from the game state), the
  * abort button (enabled iff a round is open or a start is pending, REQ-064
- * AC2/D2/D4/D6) and the label-visibility toggle. After an invalid selection
+ * AC2/D2/D4/D6), the statistics button (REQ-067 AC1, E11) and the
+ * label-visibility toggle. After an invalid selection
  * `render` re-syncs both selects back to the still-active range (REQ-031 AC3)
  * and every toggle back to the session state (REQ-063 pattern).
  */
@@ -55,6 +59,7 @@ export class ControlsView implements ControlsViewContract {
   private readonly upperSelectElement: HTMLSelectElement;
   private readonly startButtonElement: HTMLButtonElement;
   private readonly abortButtonElement: HTMLButtonElement;
+  private readonly statisticsToggleButtonElement: HTMLButtonElement;
   private readonly labelsToggleElement: HTMLInputElement;
   private readonly halftonesToggleElement: HTMLInputElement;
   private readonly handlers: ControlsViewDependencies['handlers'];
@@ -66,6 +71,7 @@ export class ControlsView implements ControlsViewContract {
     this.upperSelectElement = dependencies.upperSelectElement;
     this.startButtonElement = dependencies.startButtonElement;
     this.abortButtonElement = dependencies.abortButtonElement;
+    this.statisticsToggleButtonElement = dependencies.statisticsToggleButtonElement;
     this.labelsToggleElement = dependencies.labelsToggleElement;
     this.halftonesToggleElement = dependencies.halftonesToggleElement;
     this.handlers = dependencies.handlers;
@@ -74,6 +80,7 @@ export class ControlsView implements ControlsViewContract {
     dependencies.labelsToggleTextElement.textContent = labelsToggleLabel;
     dependencies.halftonesToggleTextElement.textContent = halftonesToggleLabel;
     this.abortButtonElement.textContent = abortGameLabel;
+    this.statisticsToggleButtonElement.textContent = statisticsToggleLabel;
     this.lowerSelectElement.setAttribute('aria-label', lowerBoundAriaLabel);
     this.upperSelectElement.setAttribute('aria-label', upperBoundAriaLabel);
     for (const note of dependencies.availableNotes) {
@@ -92,6 +99,9 @@ export class ControlsView implements ControlsViewContract {
     });
     this.abortButtonElement.addEventListener('click', () => {
       this.handlers.onGameAbort();
+    });
+    this.statisticsToggleButtonElement.addEventListener('click', () => {
+      this.handlers.onStatisticsToggled();
     });
     this.labelsToggleElement.addEventListener('change', () => {
       this.handlers.onLabelsToggled();

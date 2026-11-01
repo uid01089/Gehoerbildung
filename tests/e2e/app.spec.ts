@@ -420,6 +420,113 @@ test.describe('halftones toggle (REQ-066, E1–E5)', () => {
   });
 });
 
+test.describe('statistics view (REQ-067, E11)', () => {
+  test('the statistics button opens the view; the back button returns (AC1)', async ({ page }) => {
+    await page.goto(APP_URL);
+    await expect(page.locator('#statistics-toggle')).toHaveText('Statistik');
+    await expect(page.locator('#statistics-view')).toBeHidden();
+    await page.click('#statistics-toggle');
+    await expect(page.locator('#statistics-view')).toBeVisible();
+    await expect(page.locator('#statistics-title')).toHaveText('Statistik');
+    await expect(page.locator('#statistics-back')).toHaveText('Zurück');
+    await expect(page.locator('#header')).toBeHidden(); // main view hidden, still rendered
+    await page.click('#statistics-back');
+    await expect(page.locator('#statistics-view')).toBeHidden();
+    await expect(page.locator('#header')).toBeVisible();
+  });
+
+  test('opening/closing leaves an open round untouched (session invariance, AC2)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page);
+    const wrong = await otherNote(page, target);
+    await page.click(`[data-note="${wrong}"]`);
+    await expect(page.locator('#feedback')).toHaveText(FEEDBACK_MISSED);
+    await expect(page.locator('#total-counter')).toHaveText('1');
+    await page.click('#statistics-toggle');
+    await expect(page.locator('#statistics-view')).toBeVisible();
+    await page.click('#statistics-back');
+    await expect(page.locator('#feedback')).toHaveText(FEEDBACK_MISSED); // round still open
+    await expect(page.locator('#total-counter')).toHaveText('1');
+    await expect(page.locator('#correct-counter')).toHaveText('0');
+    await expect(page.locator('#game-abort')).toBeEnabled(); // round open (AC2)
+  });
+});
+
+test.describe('bar chart and persistence (REQ-068/069)', () => {
+  test('the empty history shows the German empty state instead of a chart (AC4, F7)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    await page.click('#statistics-toggle');
+    await expect(page.locator('#statistics-empty')).toBeVisible();
+    await expect(page.locator('#statistics-chart')).toBeHidden();
+  });
+
+  test('played rounds render one day group with two bars and a German label (AC1)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page); // roundStarted → total 1
+    await page.click(`[data-note="${target}"]`); // FIRST-attempt hit → correct 1, total 2 (A-10)
+    await expect(page.locator('#correct-counter')).toHaveText('1');
+    await expect(page.locator('#total-counter')).toHaveText('2');
+    await page.click('#statistics-toggle');
+    await expect(page.locator('#statistics-empty')).toBeHidden();
+    const weekGroups = page.locator('#statistics-chart .statistics-week');
+    await expect(weekGroups).toHaveCount(1); // weeks without data are not shown (AC2)
+    const group = weekGroups.first();
+    await expect(group.locator('.statistics-values')).toHaveText('1/2');
+    const label = await group.getAttribute('aria-label');
+    expect(label).toContain('Kalenderwoche'); // Wochenansicht (Nutzerwunsch 2026-11-01)
+    expect(label).toContain('richtig erkannt');
+    expect(label).toContain('insgesamt');
+    expect(label).not.toContain('..'); // no doubled separator dots (M2 regression)
+    await expect(group.locator('.statistics-bar-correct')).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  test('the history survives a reload (REQ-069 AC2) while session counters reset (REQ-056)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page);
+    await page.click(`[data-note="${target}"]`); // 1/2
+    await expect(page.locator('#total-counter')).toHaveText('2');
+    await page.reload();
+    await expect(page.locator('#correct-counter')).toHaveText('0'); // session counters reset
+    await page.click('#statistics-toggle');
+    const weekGroups = page.locator('#statistics-chart .statistics-week');
+    await expect(weekGroups).toHaveCount(1);
+    await expect(weekGroups.first().locator('.statistics-values')).toHaveText('1/2');
+  });
+});
+
+test.describe('statistics delete (REQ-070, DD-14)', () => {
+  test('delete runs only after the inline confirmation; cancel keeps the history (AC1)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page);
+    await page.click(`[data-note="${target}"]`); // 1/2 in the history
+    await page.click('#statistics-toggle');
+    await page.click('#statistics-clear');
+    await expect(page.locator('#statistics-confirm')).toBeVisible();
+    await page.click('#statistics-clear-cancel');
+    await expect(page.locator('#statistics-confirm')).toBeHidden();
+    await expect(page.locator('#statistics-chart .statistics-week')).toHaveCount(1); // nothing deleted
+    await page.click('#statistics-clear');
+    await page.click('#statistics-clear-confirm');
+    await expect(page.locator('#statistics-empty')).toBeVisible(); // empty view (AC3)
+    await expect(page.locator('#statistics-chart')).toBeHidden();
+    await page.click('#statistics-back');
+    await expect(page.locator('#total-counter')).toHaveText('2'); // session counters untouched (AC4)
+    await page.reload();
+    await page.click('#statistics-toggle');
+    await expect(page.locator('#statistics-empty')).toBeVisible(); // stays deleted (AC2)
+  });
+});
+
 test.describe('PWA smoke (REQ-002)', () => {
   test('manifest is linked and a service worker registers (DEV-SW)', async ({ page }) => {
     await page.goto(APP_URL);

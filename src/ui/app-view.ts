@@ -3,6 +3,7 @@ import type { Note } from '../domain/music/note';
 import type { PitchRange } from '../domain/music/pitch-range';
 import { ControlsView, type ControlsViewDependencies } from './controls-view';
 import { KeyboardView, type KeyboardViewDependencies } from './keyboard-view';
+import { StatisticsView, type StatisticsViewDependencies } from './statistics-view';
 import { StatusView, type StatusViewDependencies } from './status-view';
 import { appTitle } from './texts';
 
@@ -20,6 +21,11 @@ export interface AppViewHandlers {
   onRangeSelected(range: PitchRange): void;
   onLabelsToggled(): void;
   onHalftonesToggled(): void;
+  onStatisticsToggled(): void;
+  onStatisticsBack(): void;
+  onStatisticsClearRequested(): void;
+  onStatisticsClearConfirmed(): void;
+  onStatisticsClearCancelled(): void;
 }
 
 function requireElement<T extends HTMLElement>(id: string): T {
@@ -40,13 +46,17 @@ export class AppView implements AppViewContract {
   private readonly keyboardView: KeyboardView;
   private readonly statusView: StatusView;
   private readonly controlsView: ControlsView;
+  private readonly statisticsView: StatisticsView;
+  private readonly headerElement: HTMLElement;
+  private readonly keyboardAreaElement: HTMLElement;
 
   /**
    * @param handlers late-bound UI handlers, redirected to the core by main.ts
    * @param availableNotes catalog notes for the range selection options (AA-1)
    */
   constructor(handlers: AppViewHandlers, availableNotes: readonly Note[]) {
-    const titleElement = requireElement<HTMLElement>('header').querySelector('h1');
+    this.headerElement = requireElement<HTMLElement>('header');
+    const titleElement = this.headerElement.querySelector('h1');
     if (!(titleElement instanceof HTMLHeadingElement)) {
       throw new Error('App bootstrap failed: <h1> is missing inside #header');
     }
@@ -75,6 +85,7 @@ export class AppView implements AppViewContract {
       upperSelectElement: requireElement<HTMLSelectElement>('range-upper-select'),
       startButtonElement: requireElement<HTMLButtonElement>('game-start'),
       abortButtonElement: requireElement<HTMLButtonElement>('game-abort'),
+      statisticsToggleButtonElement: requireElement<HTMLButtonElement>('statistics-toggle'),
       labelsToggleElement: requireElement<HTMLInputElement>('labels-toggle'),
       labelsToggleTextElement: requireElement<HTMLElement>('labels-toggle-text'),
       halftonesToggleElement: requireElement<HTMLInputElement>('halftones-toggle'),
@@ -83,6 +94,22 @@ export class AppView implements AppViewContract {
       handlers,
     };
     this.controlsView = new ControlsView(controlsDependencies);
+    const statisticsDependencies: StatisticsViewDependencies = {
+      sectionElement: requireElement<HTMLElement>('statistics-view'),
+      titleElement: requireElement<HTMLElement>('statistics-title'),
+      backButtonElement: requireElement<HTMLButtonElement>('statistics-back'),
+      clearButtonElement: requireElement<HTMLButtonElement>('statistics-clear'),
+      confirmElement: requireElement<HTMLElement>('statistics-confirm'),
+      confirmButtonElement: requireElement<HTMLButtonElement>('statistics-clear-confirm'),
+      cancelButtonElement: requireElement<HTMLButtonElement>('statistics-clear-cancel'),
+      legendCorrectTextElement: requireElement<HTMLElement>('legend-correct-text'),
+      legendTotalTextElement: requireElement<HTMLElement>('legend-total-text'),
+      chartElement: requireElement<HTMLElement>('statistics-chart'),
+      emptyElement: requireElement<HTMLElement>('statistics-empty'),
+      handlers,
+    };
+    this.statisticsView = new StatisticsView(statisticsDependencies);
+    this.keyboardAreaElement = requireElement<HTMLElement>('keyboard-area');
   }
 
   renderHeader(session: SessionState): void {
@@ -92,6 +119,19 @@ export class AppView implements AppViewContract {
 
   renderKeyboard(session: SessionState): void {
     this.keyboardView.render(session);
+  }
+
+  /**
+   * Statistics view visibility (REQ-067, E11): the statistics section replaces
+   * the visible main view — the header and keyboard area stay rendered but are
+   * hidden. The MESSAGE area stays visible in both views (NFR-007): storage
+   * failures must be readable wherever they occur (REQ-069 AC4, DD-15).
+   * DOM stability: the keyboard is never rebuilt by this switch (S9).
+   */
+  renderStatistics(session: SessionState): void {
+    this.headerElement.hidden = session.statisticsVisible;
+    this.keyboardAreaElement.hidden = session.statisticsVisible;
+    this.statisticsView.render(session);
   }
 
   showMessage(key: MessageKey, note?: Note): void {

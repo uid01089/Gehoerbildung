@@ -1,10 +1,15 @@
 import type {
   AppView,
   AudioEngine,
+  Clock,
   MessageKey,
   RangePreparation,
   SessionState,
+  StatisticsLoadResult,
+  StatisticsSaveResult,
+  StatisticsStore,
 } from '../../src/core/types';
+import type { StatisticsData } from '../../src/domain/statistics/statistics';
 import type { Note } from '../../src/domain/music/note';
 import type { PitchRange } from '../../src/domain/music/pitch-range';
 
@@ -73,6 +78,7 @@ export class FakeAudioEngine implements AudioEngine {
 export class FakeAppView implements AppView {
   readonly headerSessions: SessionState[] = [];
   readonly keyboardSessions: SessionState[] = [];
+  readonly statisticsSessions: SessionState[] = [];
   readonly messages: Array<{ key: MessageKey; note?: Note }> = [];
 
   renderHeader(session: SessionState): void {
@@ -81,6 +87,10 @@ export class FakeAppView implements AppView {
 
   renderKeyboard(session: SessionState): void {
     this.keyboardSessions.push(session);
+  }
+
+  renderStatistics(session: SessionState): void {
+    this.statisticsSessions.push(session);
   }
 
   showMessage(key: MessageKey, note?: Note): void {
@@ -95,9 +105,72 @@ export class FakeAppView implements AppView {
     return this.keyboardSessions[this.keyboardSessions.length - 1];
   }
 
+  lastStatistics(): SessionState {
+    return this.statisticsSessions[this.statisticsSessions.length - 1];
+  }
+
   lastMessage(): { key: MessageKey; note?: Note } {
     return this.messages[this.messages.length - 1];
   }
+}
+
+/**
+ * In-memory statistics store fake (design.md §12.1): records load/save/clear
+ * and can be switched into a failure mode to exercise the DD-15 path. Mirrors
+ * the real store's full-overwrite save semantics.
+ */
+export class FakeStatisticsStore implements StatisticsStore {
+  readonly saveCalls: StatisticsData[] = [];
+  clearCalls = 0;
+  failNextSave = false;
+  failLoads = false;
+  failClear = false;
+
+  private data: StatisticsData = { days: new Map() };
+
+  load(): StatisticsLoadResult {
+    if (this.failLoads) {
+      return { kind: 'error' };
+    }
+    return { kind: 'ok', data: this.data };
+  }
+
+  save(data: StatisticsData): StatisticsSaveResult {
+    this.saveCalls.push(data);
+    if (this.failNextSave) {
+      this.failNextSave = false;
+      return { kind: 'error' };
+    }
+    this.data = data;
+    return { kind: 'ok' };
+  }
+
+  clear(): StatisticsSaveResult {
+    this.clearCalls += 1;
+    if (this.failClear) {
+      return { kind: 'error' };
+    }
+    this.data = { days: new Map() };
+    return { kind: 'ok' };
+  }
+}
+
+/** Injectable clock fake (AA-8/DD-13): callable `Clock` with a settable instant. */
+export interface FakeClock extends Clock {
+  /** @param now every later clock invocation returns this instant */
+  set(now: Date): void;
+}
+
+/** @param now initial instant; defaults to a fixed deterministic timestamp */
+export function createFakeClock(
+  now: Date = new Date(2026, 10, 1, 15, 0, 0), // 2026-11-01 15:00 local
+): FakeClock {
+  const current = { now };
+  const clock = (() => current.now) as FakeClock;
+  clock.set = (next: Date) => {
+    current.now = next;
+  };
+  return clock;
 }
 
 /** Flushes pending microtasks so resolved preparation promises settle. */
