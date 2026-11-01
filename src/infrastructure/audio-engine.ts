@@ -39,6 +39,13 @@ export class WebAudioEngine implements AudioEngine {
   private readonly activeSources = new Set<ActiveSource>();
   private orderRunId = 0;
   private silentUnlockBuffer: AudioBuffer | null = null;
+  /**
+   * Set when a resume attempt failed or did not reach `running`: some iOS
+   * WebKit versions refuse to resume a context that was created outside a
+   * user gesture. The next `unlock()` call (a fresh gesture) then rebuilds
+   * the context synchronously inside that gesture, which iOS accepts.
+   */
+  private needsFreshContext = false;
 
   constructor(catalog: NoteCatalog) {
     this.catalog = catalog;
@@ -48,6 +55,14 @@ export class WebAudioEngine implements AudioEngine {
       document.addEventListener('visibilitychange', () => {
         this.resumeWhenVisible();
       });
+      // WebKit recognises `pointerup`/`touchend` — not `pointerdown` — as user
+      // activation for audio unlocking; retry the unlock on every such gesture
+      // (idempotent: early-returns once the context is running).
+      for (const gestureType of ['pointerup', 'touchend'] as const) {
+        document.addEventListener(gestureType, () => {
+          this.unlock();
+        });
+      }
     }
   }
 
@@ -87,17 +102,49 @@ export class WebAudioEngine implements AudioEngine {
   /**
    * Resumes the AudioContext; must be called synchronously inside a user
    * gesture handler. A silent probe buffer started within the same gesture
-   * helps older mobile WebKit variants to unlock playback.
+   * helps older mobile WebKit variants to unlock playback. If a resume
+   * attempt fails or does not reach `running` (iOS WebKit refuses to resume
+   * a context created outside a gesture), the next call rebuilds the context
+   * synchronously inside that gesture.
    */
   unlock(): void {
+    if (this.needsFreshContext) {
+      this.recreateContextInGesture();
+      return;
+    }
     const context = this.ensureContext();
     if (context.state === 'running') {
       return;
     }
     this.playSilentUnlockProbe(context);
-    void context.resume().catch(() => {
-      // Stays suspended; the next user gesture retries the unlock (§6.4).
-    });
+    void context.resume().then(
+      () => {
+        if (this.context === context && context.state !== 'running') {
+          this.needsFreshContext = true; // rebuild in the next gesture (§6.4)
+        }
+      },
+      () => {
+        this.needsFreshContext = true; // resume rejected — rebuild in the next gesture
+      },
+    );
+  }
+
+  /**
+   * Replaces a context that refuses to resume with one created synchronously
+   * inside the current user gesture (iOS accepts in-gesture creation).
+   * Cached buffers stay usable — an `AudioBuffer` is not bound to a context.
+   */
+  private recreateContextInGesture(): void {
+    this.needsFreshContext = false;
+    const previous = this.context;
+    const context = new AudioContext();
+    this.context = context;
+    this.playSilentUnlockProbe(context);
+    if (previous && previous.state !== 'closed') {
+      void previous.close().catch(() => {
+        // Already closed — harmless.
+      });
+    }
   }
 
   /** Registers a handler for per-note load/decode failures (REQ-020 AC2). */
@@ -251,7 +298,7 @@ export class WebAudioEngine implements AudioEngine {
     }
     if (this.context && this.context.state !== 'running') {
       void this.context.resume().catch(() => {
-        // The next user gesture (unlock) retries the resume (§6.4).
+        this.needsFreshContext = true; // the next user gesture rebuilds the context (§6.4)
       });
     }
   }
