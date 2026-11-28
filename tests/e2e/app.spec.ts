@@ -13,7 +13,7 @@ interface EarTrainingTestAdapter {
   stopCount: number;
 }
 
-const APP_URL = '/gehoerbildung/?test=1';
+const APP_URL = '/Gehoerbildung/?test=1';
 const FEEDBACK_CORRECT = 'Getroffen!';
 const FEEDBACK_MISSED = 'Verfehlt – noch einmal versuchen';
 

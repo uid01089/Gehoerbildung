@@ -2,7 +2,7 @@ import { defineConfig } from 'vite';
 import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
-  base: '/gehoerbildung/',
+  base: '/Gehoerbildung/',
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
@@ -13,33 +13,33 @@ export default defineConfig({
           'Gehörbildungs-App: Töne auf der Klaviertastatur erkennen, Versuche und Treffer werden pro Sitzung gezählt.',
         lang: 'de',
         dir: 'ltr',
-        start_url: '/gehoerbildung/',
-        scope: '/gehoerbildung/',
+        start_url: '/Gehoerbildung/',
+        scope: '/Gehoerbildung/',
         display: 'standalone',
         orientation: 'any',
         background_color: '#101820',
         theme_color: '#101820',
         icons: [
           {
-            src: '/gehoerbildung/icons/icon-192.png',
+            src: '/Gehoerbildung/icons/icon-192.png',
             sizes: '192x192',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/gehoerbildung/icons/icon-512.png',
+            src: '/Gehoerbildung/icons/icon-512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'any',
           },
           {
-            src: '/gehoerbildung/icons/icon-maskable-192.png',
+            src: '/Gehoerbildung/icons/icon-maskable-192.png',
             sizes: '192x192',
             type: 'image/png',
             purpose: 'maskable',
           },
           {
-            src: '/gehoerbildung/icons/icon-maskable-512.png',
+            src: '/Gehoerbildung/icons/icon-maskable-512.png',
             sizes: '512x512',
             type: 'image/png',
             purpose: 'maskable',
