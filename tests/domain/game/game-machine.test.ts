@@ -3,6 +3,7 @@ import { formatNote, isBlackKey, midiNumber, type Note } from '../../../src/doma
 import { DEFAULT_RANGE, enumerateRange } from '../../../src/domain/music/pitch-range';
 import {
   reduceGameState,
+  type GameEvent,
   type GameTransition,
   type GameState,
   type Random,
@@ -25,8 +26,16 @@ function mulberry32(seed: number): Random {
   };
 }
 
-function startGame(notePool: readonly Note[] = POOL, random: Random = alwaysFirst): GameTransition {
-  return reduceGameState({ phase: 'idle' }, { kind: 'gameStarted', notePool }, random);
+function startGame(
+  notePool: readonly Note[] = POOL,
+  random: Random = alwaysFirst,
+  referenceNote: Note | null = null,
+): GameTransition {
+  return reduceGameState(
+    { phase: 'idle' },
+    { kind: 'gameStarted', notePool, referenceNote },
+    random,
+  );
 }
 
 describe('gameStarted (from any state)', () => {
@@ -54,7 +63,7 @@ describe('gameStarted (from any state)', () => {
     };
     const transition = reduceGameState(
       retryState,
-      { kind: 'gameStarted', notePool: POOL },
+      { kind: 'gameStarted', notePool: POOL, referenceNote: null },
       alwaysFirst,
     );
     expect(transition.state.phase).toBe('firstAttempt');
@@ -145,9 +154,23 @@ describe('attempt in retry (A-10, REQ-043 AC2)', () => {
 });
 
 describe('keyReleased (Nutzerentscheid 2026-10-31, REQ-042/REQ-065)', () => {
+  const noReference: GameEvent = { kind: 'keyReleased', referenceNote: null };
+
   it('in idle: emits exactly stopPlayback and leaves the state unchanged (REQ-065 AC2, D10)', () => {
     const state: GameState = { phase: 'idle' };
-    const transition = reduceGameState(state, { kind: 'keyReleased' }, alwaysFirst);
+    const transition = reduceGameState(state, noReference, alwaysFirst);
+    expect(transition.state).toBe(state);
+    expect(transition.effects).toEqual([{ kind: 'stopPlayback' }]);
+  });
+
+  it('in idle: ignores an active reference (no target exists to precede)', () => {
+    const state: GameState = { phase: 'idle' };
+    const reference: Note = { name: 'G', octave: 3 };
+    const transition = reduceGameState(
+      state,
+      { kind: 'keyReleased', referenceNote: reference },
+      alwaysFirst,
+    );
     expect(transition.state).toBe(state);
     expect(transition.effects).toEqual([{ kind: 'stopPlayback' }]);
   });
@@ -155,7 +178,7 @@ describe('keyReleased (Nutzerentscheid 2026-10-31, REQ-042/REQ-065)', () => {
   it('in firstAttempt: replays the target once, state unchanged', () => {
     const started = startGame();
     const target = started.state.phase === 'firstAttempt' ? started.state.targetNote : null;
-    const transition = reduceGameState(started.state, { kind: 'keyReleased' }, alwaysFirst);
+    const transition = reduceGameState(started.state, noReference, alwaysFirst);
     expect(transition.state).toBe(started.state);
     expect(transition.effects).toEqual([{ kind: 'playNotes', notes: [target] }]);
   });
@@ -167,7 +190,7 @@ describe('keyReleased (Nutzerentscheid 2026-10-31, REQ-042/REQ-065)', () => {
       targetNote: POOL[4],
       feedback: 'missed',
     };
-    const transition = reduceGameState(retryState, { kind: 'keyReleased' }, alwaysFirst);
+    const transition = reduceGameState(retryState, noReference, alwaysFirst);
     expect(transition.state).toBe(retryState);
     expect(transition.effects).toEqual([{ kind: 'playNotes', notes: [POOL[4]] }]);
   });
@@ -180,7 +203,7 @@ describe('keyReleased (Nutzerentscheid 2026-10-31, REQ-042/REQ-065)', () => {
       { kind: 'attempt', note: firstTarget! },
       alwaysFirst,
     );
-    const release = reduceGameState(correct.state, { kind: 'keyReleased' }, alwaysFirst);
+    const release = reduceGameState(correct.state, noReference, alwaysFirst);
     expect(release.state).toBe(correct.state);
     // alwaysFirst draws the first candidate ≠ previous target → POOL[1] (Fis3).
     expect(release.effects).toEqual([{ kind: 'playNotes', notes: [POOL[1]] }]);
@@ -261,6 +284,46 @@ describe('target drawing (REQ-044 AC2)', () => {
       alwaysFirst,
     );
     expect(advanced.state.phase === 'firstAttempt' && advanced.state.notePool).toBe(POOL);
+  });
+});
+
+describe('reference tone (REQ-071, H1 — reference precedes the target)', () => {
+  const reference: Note = { name: 'G', octave: 3 };
+
+  it('with an active reference: gameStarted emits [reference, target] as one order', () => {
+    const transition = startGame(POOL, alwaysFirst, reference);
+    const target = transition.state.phase === 'firstAttempt' ? transition.state.targetNote : null;
+    expect(transition.effects.at(-1)).toEqual({ kind: 'playNotes', notes: [reference, target!] });
+  });
+
+  it('without a reference: gameStarted stays the single-note order (default, H2)', () => {
+    const transition = startGame(POOL, alwaysFirst, null);
+    const target = transition.state.phase === 'firstAttempt' ? transition.state.targetNote : null;
+    expect(transition.effects.at(-1)).toEqual({ kind: 'playNotes', notes: [target!] });
+  });
+
+  it('release during a round: [reference, target] with the unchanged state', () => {
+    const started = startGame(POOL, alwaysFirst, reference);
+    const release = reduceGameState(
+      started.state,
+      { kind: 'keyReleased', referenceNote: reference },
+      alwaysFirst,
+    );
+    const target = started.state.phase === 'firstAttempt' ? started.state.targetNote : null;
+    expect(release.state).toBe(started.state);
+    expect(release.effects).toEqual([{ kind: 'playNotes', notes: [reference, target!] }]);
+  });
+
+  it('reference equal to the target: the same tone sounds twice in one order', () => {
+    const target = POOL[0];
+    const transition = startGame(POOL, alwaysFirst, target);
+    expect(transition.effects.at(-1)).toEqual({ kind: 'playNotes', notes: [target, target] });
+  });
+
+  it('the reference never appears before a pressed tone (attempt orders stay single-note)', () => {
+    const started = startGame(POOL, alwaysFirst, reference);
+    const attempt = reduceGameState(started.state, { kind: 'attempt', note: POOL[5] }, alwaysFirst);
+    expect(attempt.effects).toEqual([{ kind: 'playNotes', notes: [POOL[5]] }]);
   });
 });
 

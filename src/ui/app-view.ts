@@ -19,6 +19,7 @@ export interface AppViewHandlers {
   onGameStart(): void;
   onGameAbort(): void;
   onRangeSelected(range: PitchRange): void;
+  onReferenceSelected(note: Note | null): void;
   onLabelsToggled(): void;
   onHalftonesToggled(): void;
   onStatisticsToggled(): void;
@@ -83,6 +84,8 @@ export class AppView implements AppViewContract {
       lowerSelectElement: requireElement<HTMLSelectElement>('range-lower-select'),
       separatorElement: requireElement<HTMLElement>('range-separator'),
       upperSelectElement: requireElement<HTMLSelectElement>('range-upper-select'),
+      referenceLabelElement: requireElement<HTMLElement>('reference-label'),
+      referenceSelectElement: requireElement<HTMLSelectElement>('reference-select'),
       startButtonElement: requireElement<HTMLButtonElement>('game-start'),
       abortButtonElement: requireElement<HTMLButtonElement>('game-abort'),
       statisticsToggleButtonElement: requireElement<HTMLButtonElement>('statistics-toggle'),

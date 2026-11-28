@@ -49,7 +49,10 @@ function rangesEqual(a: PitchRange, b: PitchRange): boolean {
  * owns the session state, translates UI events into game-machine events,
  * executes machine effects in order, and keeps `playableNotes` as the range
  * intersected with verified-available notes and the halftones inclusion
- * (manifest presence ∩ decode success ∩ halftones toggle, DD-7). All
+ * (manifest presence ∩ decode success ∩ halftones toggle, DD-7). The
+ * reference tone (REQ-071) is a pure session field the core hands to the
+ * machine with every target-producing event (DD-7 pattern) and prunes
+ * whenever it loses playability (H3). All
  * dependencies are constructor-injected; state stays private — the UI only
  * ever sees rendered projections.
  */
@@ -70,6 +73,7 @@ export class AppCore implements AppCoreContract {
     playableNotes: [],
     labelsVisible: true,
     halftonesIncluded: true, // REQ-066 default: black keys included, session-only (REQ-056)
+    referenceNote: null, // REQ-071 default: no reference tone, session-only (REQ-056, H2)
     startPending: false,
     statisticsVisible: false, // REQ-067 (E11): the main view is shown first
     statisticsClearPending: false, // REQ-070 AC1 (DD-14): no confirmation open
@@ -130,7 +134,11 @@ export class AppCore implements AppCoreContract {
       this.view.showMessage('tooFewPlayableNotes');
       return;
     }
-    this.dispatch({ kind: 'gameStarted', notePool: this.session.playableNotes });
+    this.dispatch({
+      kind: 'gameStarted',
+      notePool: this.session.playableNotes,
+      referenceNote: this.session.referenceNote,
+    });
   }
 
   /** Flows S1/S3: every key press, in free play and during a round (DD-3). */
@@ -153,7 +161,7 @@ export class AppCore implements AppCoreContract {
    * already unlocked.
    */
   onKeyRelease(): void {
-    this.dispatch({ kind: 'keyReleased' });
+    this.dispatch({ kind: 'keyReleased', referenceNote: this.session.referenceNote });
   }
 
   /**
@@ -201,6 +209,9 @@ export class AppCore implements AppCoreContract {
       range,
       startPending: this.session.startPending || gameWasActive,
     };
+    // REQ-071 AC5 (H3): a reference outside the new range falls back to none —
+    // availability inside the range is pruned at preparation completion.
+    this.pruneReference(enumerateRange(range));
     this.view.renderHeader(this.session);
     this.view.renderKeyboard(this.session); // immediate rebuild without reload (REQ-032 AC1)
     this.engine.stopPlayback();
@@ -241,17 +252,47 @@ export class AppCore implements AppCoreContract {
       ...this.session,
       playableNotes: this.computePlayableNotes(this.session.range),
     };
+    this.pruneReference(this.session.playableNotes); // REQ-071 AC5: outside the pool → none
     this.view.renderHeader(this.session);
     this.view.renderKeyboard(this.session); // the signature covers the toggle → rebuild
     this.engine.stopPlayback(); // S4 precedent: every actual configuration change stops
     if (gameWasActive) {
       if (this.session.playableNotes.length >= 2) {
-        this.dispatch({ kind: 'gameStarted', notePool: this.session.playableNotes });
+        this.dispatch({
+          kind: 'gameStarted',
+          notePool: this.session.playableNotes,
+          referenceNote: this.session.referenceNote,
+        });
       } else {
         this.view.showMessage('tooFewPlayableNotes'); // E5: start guard, no counter reset
         this.view.renderHeader(this.session);
       }
     }
+  }
+
+  /**
+   * Reference tone selection (REQ-071, flow S11, H1–H3): stores the note that
+   * is sounded before every target playback; `null` = none (default). Pure
+   * session-field update following the onLabelsToggled pattern: NO game
+   * restart, no counter change, no playback stop and no keyboard rebuild —
+   * the setting takes effect on the NEXT target order (AC4). An identical
+   * selection is a no-op (no render). A note outside the current playable
+   * pool is rejected defensively (the view already disables such options,
+   * AC3); no unlock — a select change is no audio gesture and never plays.
+   */
+  onReferenceSelected(note: Note | null): void {
+    if (note !== null && !this.isPlayable(note)) {
+      return;
+    }
+    const current = this.session.referenceNote;
+    if (
+      (note === null && current === null) ||
+      (note !== null && current !== null && notesEqual(note, current))
+    ) {
+      return; // identical selection: no change, no render
+    }
+    this.session = { ...this.session, referenceNote: note };
+    this.view.renderHeader(this.session); // re-syncs the select control (DD-4)
   }
 
   /**
@@ -341,6 +382,26 @@ export class AppCore implements AppCoreContract {
   private isPlayable(note: Note): boolean {
     const key = formatNote(note);
     return this.session.playableNotes.some((playable) => formatNote(playable) === key);
+  }
+
+  /**
+   * REQ-071 AC5 (H3): whenever the playable pool shrinks below the chosen
+   * reference (range change, halftones toggle, load/decode failure) the
+   * selection falls back to none — silently; the triggering event (note
+   * error, pool change) already explains itself (NFR-007). Returns whether
+   * the selection changed so callers can render the pruned control state.
+   */
+  private pruneReference(pool: readonly Note[]): boolean {
+    const reference = this.session.referenceNote;
+    if (reference === null) {
+      return false;
+    }
+    const key = formatNote(reference);
+    if (!pool.some((note) => formatNote(note) === key)) {
+      this.session = { ...this.session, referenceNote: null };
+      return true;
+    }
+    return false;
   }
 
   private computePlayableNotes(range: PitchRange): readonly Note[] {
@@ -439,10 +500,16 @@ export class AppCore implements AppCoreContract {
         ...this.session,
         playableNotes: this.computePlayableNotes(this.session.range),
       };
+      this.pruneReference(this.session.playableNotes); // REQ-071 AC5: pruned select re-syncs below
+      this.view.renderHeader(this.session); // pool ready → controls re-sync (REQ-071 AC3 options)
       if (this.session.startPending) {
         this.session = { ...this.session, startPending: false };
         if (this.session.playableNotes.length >= 2) {
-          this.dispatch({ kind: 'gameStarted', notePool: this.session.playableNotes });
+          this.dispatch({
+            kind: 'gameStarted',
+            notePool: this.session.playableNotes,
+            referenceNote: this.session.referenceNote,
+          });
         } else {
           this.view.showMessage('tooFewPlayableNotes');
           this.view.renderHeader(this.session);
@@ -459,6 +526,7 @@ export class AppCore implements AppCoreContract {
       ...this.session,
       playableNotes: this.computePlayableNotes(this.session.range),
     };
+    this.pruneReference(this.session.playableNotes); // REQ-071 AC5: broken reference → none
     this.view.showMessage('noteUnavailable', note);
     const game = this.session.game;
     if (game.phase !== 'idle' && notesEqual(game.targetNote, note)) {

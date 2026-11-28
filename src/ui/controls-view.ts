@@ -7,8 +7,11 @@ import {
   labelsToggleLabel,
   lowerBoundAriaLabel,
   newGameLabel,
+  noReferenceOptionLabel,
   rangeControlLabel,
   rangeSeparator,
+  referenceControlLabel,
+  referenceSelectAriaLabel,
   startGameLabel,
   statisticsToggleLabel,
   upperBoundAriaLabel,
@@ -24,6 +27,8 @@ export interface ControlsViewDependencies {
   readonly lowerSelectElement: HTMLSelectElement;
   readonly separatorElement: HTMLElement;
   readonly upperSelectElement: HTMLSelectElement;
+  readonly referenceLabelElement: HTMLElement;
+  readonly referenceSelectElement: HTMLSelectElement;
   readonly startButtonElement: HTMLButtonElement;
   readonly abortButtonElement: HTMLButtonElement;
   readonly statisticsToggleButtonElement: HTMLButtonElement;
@@ -38,6 +43,7 @@ export interface ControlsViewDependencies {
     onGameStart(): void;
     onGameAbort(): void;
     onRangeSelected(range: PitchRange): void;
+    onReferenceSelected(note: Note | null): void;
     onLabelsToggled(): void;
     onHalftonesToggled(): void;
     onStatisticsToggled(): void;
@@ -46,17 +52,22 @@ export interface ControlsViewDependencies {
 
 /**
  * Renders the control area (design.md §9.1): the two range selects (one option
- * per manifest tone), the halftones toggle (REQ-066 AC1 — black-key inclusion,
+ * per manifest tone), the reference-tone select (REQ-071 — "Kein Referenzton"
+ * plus one option per manifest tone, options outside the current playable pool
+ * disabled), the halftones toggle (REQ-066 AC1 — black-key inclusion,
  * session-only), the start button (label derived from the game state), the
  * abort button (enabled iff a round is open or a start is pending, REQ-064
  * AC2/D2/D4/D6), the statistics button (REQ-067 AC1, E11) and the
  * label-visibility toggle. After an invalid selection
- * `render` re-syncs both selects back to the still-active range (REQ-031 AC3)
- * and every toggle back to the session state (REQ-063 pattern).
+ * `render` re-syncs both selects back to the still-active range (REQ-031 AC3),
+ * the reference select back to the session reference (REQ-071 AC5 — pruned to
+ * "Kein Referenzton" when it left the playable pool) and every toggle back to
+ * the session state (REQ-063 pattern).
  */
 export class ControlsView implements ControlsViewContract {
   private readonly lowerSelectElement: HTMLSelectElement;
   private readonly upperSelectElement: HTMLSelectElement;
+  private readonly referenceSelectElement: HTMLSelectElement;
   private readonly startButtonElement: HTMLButtonElement;
   private readonly abortButtonElement: HTMLButtonElement;
   private readonly statisticsToggleButtonElement: HTMLButtonElement;
@@ -69,6 +80,7 @@ export class ControlsView implements ControlsViewContract {
   constructor(dependencies: ControlsViewDependencies) {
     this.lowerSelectElement = dependencies.lowerSelectElement;
     this.upperSelectElement = dependencies.upperSelectElement;
+    this.referenceSelectElement = dependencies.referenceSelectElement;
     this.startButtonElement = dependencies.startButtonElement;
     this.abortButtonElement = dependencies.abortButtonElement;
     this.statisticsToggleButtonElement = dependencies.statisticsToggleButtonElement;
@@ -77,12 +89,18 @@ export class ControlsView implements ControlsViewContract {
     this.handlers = dependencies.handlers;
     dependencies.rangeLabelElement.textContent = rangeControlLabel;
     dependencies.separatorElement.textContent = rangeSeparator;
+    dependencies.referenceLabelElement.textContent = referenceControlLabel;
     dependencies.labelsToggleTextElement.textContent = labelsToggleLabel;
     dependencies.halftonesToggleTextElement.textContent = halftonesToggleLabel;
     this.abortButtonElement.textContent = abortGameLabel;
     this.statisticsToggleButtonElement.textContent = statisticsToggleLabel;
     this.lowerSelectElement.setAttribute('aria-label', lowerBoundAriaLabel);
     this.upperSelectElement.setAttribute('aria-label', upperBoundAriaLabel);
+    this.referenceSelectElement.setAttribute('aria-label', referenceSelectAriaLabel);
+    const noReferenceOption = document.createElement('option');
+    noReferenceOption.value = ''; // empty value = no reference tone (REQ-071 default, H2)
+    noReferenceOption.textContent = noReferenceOptionLabel;
+    this.referenceSelectElement.appendChild(noReferenceOption);
     for (const note of dependencies.availableNotes) {
       const value = formatNote(note);
       this.noteByValue.set(value, note);
@@ -91,9 +109,11 @@ export class ControlsView implements ControlsViewContract {
       lowerOption.textContent = value;
       this.lowerSelectElement.appendChild(lowerOption);
       this.upperSelectElement.appendChild(lowerOption.cloneNode(true));
+      this.referenceSelectElement.appendChild(lowerOption.cloneNode(true));
     }
     this.lowerSelectElement.addEventListener('change', () => this.emitRangeSelection());
     this.upperSelectElement.addEventListener('change', () => this.emitRangeSelection());
+    this.referenceSelectElement.addEventListener('change', () => this.emitReferenceSelection());
     this.startButtonElement.addEventListener('click', () => {
       this.handlers.onGameStart();
     });
@@ -120,6 +140,18 @@ export class ControlsView implements ControlsViewContract {
     if (this.upperSelectElement.value !== highestValue) {
       this.upperSelectElement.value = highestValue;
     }
+    // REQ-071 (AC3/AC5): the selected reference re-syncs to the session state
+    // (pruned to none when it left the playable pool); options outside the
+    // current playable pool are disabled — dargestellt, aber nicht wählbar
+    // (REQ-066 AC3 pattern), DOM-stable (options built once).
+    const referenceValue = session.referenceNote === null ? '' : formatNote(session.referenceNote);
+    if (this.referenceSelectElement.value !== referenceValue) {
+      this.referenceSelectElement.value = referenceValue;
+    }
+    const playableKeys = new Set(session.playableNotes.map(formatNote));
+    for (const option of this.referenceSelectElement.options) {
+      option.disabled = option.value !== '' && !playableKeys.has(option.value);
+    }
     this.startButtonElement.textContent =
       session.game.phase === 'idle' ? startGameLabel : newGameLabel;
     // Enabled iff a round is open OR a start is pending (REQ-064 AC2, D2/D4/D6);
@@ -136,5 +168,11 @@ export class ControlsView implements ControlsViewContract {
       return; // options not populated yet
     }
     this.handlers.onRangeSelected({ lowestNote, highestNote });
+  }
+
+  private emitReferenceSelection(): void {
+    const value = this.referenceSelectElement.value;
+    const note = value === '' ? null : (this.noteByValue.get(value) ?? null);
+    this.handlers.onReferenceSelected(note);
   }
 }

@@ -23,6 +23,7 @@ const CATALOG_NOTES = enumerateRange({
 const f3 = n('F', 3);
 const fis3 = n('Fis', 3);
 const g3 = n('G', 3);
+const a3 = n('A', 3);
 const c4c5: PitchRange = { lowestNote: n('C', 4), highestNote: n('C', 5) };
 const g3g4: PitchRange = { lowestNote: n('G', 3), highestNote: n('G', 4) };
 
@@ -492,6 +493,120 @@ describe('halftones toggle (REQ-066, E1–E5)', () => {
     expect(header.playableNotes).toHaveLength(13); // blacks may become targets again
     const lastOrder = h.engine.playedOrders.at(-1);
     expect(enumerateRange(DEFAULT_RANGE).map(formatNote)).toContain(formatNote(lastOrder![0]));
+  });
+});
+
+describe('reference tone (REQ-071, H1–H3)', () => {
+  const cis4 = n('Cis', 4);
+
+  it('starts with no reference tone (AC1, H2)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    expect(h.view.lastHeader().referenceNote).toBeNull();
+  });
+
+  it('plays [reference, target] on game start and on the release replay (AC2, H1)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onReferenceSelected(g3);
+    expect(h.view.lastHeader().referenceNote).toEqual(g3);
+    h.core.onGameStart();
+    expect(h.engine.playedOrders[0]).toEqual([g3, f3]); // reference precedes the target
+    h.core.onKeyRelease();
+    expect(h.engine.playedOrders[1]).toEqual([g3, f3]); // replay keeps the reference
+  });
+
+  it('never precedes a pressed tone: attempts and free play stay single-note (H1)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onReferenceSelected(g3);
+    h.core.onKeyPress(a3);
+    expect(h.engine.playedOrders[0]).toEqual([a3]); // free play: pressed tone alone
+    h.core.onGameStart();
+    h.core.onKeyPress(fis3); // wrong attempt
+    expect(h.engine.playedOrders.at(-1)).toEqual([fis3]); // pressed tone alone (REQ-042)
+    expect(h.engine.playedOrders.at(-2)).toEqual([g3, f3]); // the target order had it
+  });
+
+  it('changes no counters, no game state, no playback (AC4, session invariance)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onGameStart(); // 0/1, target F3
+    const headerBefore = h.view.lastHeader();
+    const stopsBefore = h.engine.stopPlaybackCalls;
+    const keyboardsBefore = h.view.keyboardSessions.length;
+    h.core.onReferenceSelected(g3);
+    const header = h.view.lastHeader();
+    expect(header.referenceNote).toEqual(g3);
+    expect(header.counters).toEqual(headerBefore.counters);
+    expect(header.game).toEqual(headerBefore.game);
+    expect(h.engine.stopPlaybackCalls).toBe(stopsBefore);
+    expect(h.engine.playedOrders).toHaveLength(1); // no new order
+    expect(h.view.keyboardSessions.length).toBe(keyboardsBefore); // no keyboard rebuild
+  });
+
+  it('treats an identical selection as a no-op and rejects unplayable notes (AC3)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onReferenceSelected(g3);
+    const headersAfterSelect = h.view.headerSessions.length;
+    h.core.onReferenceSelected(g3);
+    expect(h.view.headerSessions.length).toBe(headersAfterSelect); // no change, no render
+    h.core.onReferenceSelected(n('C', 5)); // in catalog, outside the F3–F4 range
+    expect(h.view.lastHeader().referenceNote).toEqual(g3); // rejected, setting unchanged
+  });
+
+  it('prunes the reference when a range change leaves it outside the new range (AC5, H3)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onReferenceSelected(g3);
+    h.core.onRangeSelected(c4c5); // C4–C5 does not contain G3
+    expect(h.view.lastHeader().referenceNote).toBeNull();
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    h.core.onGameStart();
+    expect(h.engine.playedOrders[0]).toHaveLength(1); // pruned → single-note target order
+  });
+
+  it('keeps the reference when it stays inside the new range (AC5)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onReferenceSelected(g3);
+    h.core.onRangeSelected(g3g4); // G3–G4 contains G3
+    expect(h.view.lastHeader().referenceNote).toEqual(g3);
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    h.core.onGameStart();
+    expect(h.engine.playedOrders[0][0]).toEqual(g3); // still precedes the target
+  });
+
+  it('prunes a black-key reference when the halftones toggle deselects it (AC5)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onReferenceSelected(cis4);
+    h.core.onHalftonesToggled(); // blacks deselected → Cis4 leaves the pool
+    expect(h.view.lastHeader().referenceNote).toBeNull();
+    expect(h.view.lastHeader().playableNotes).not.toContainEqual(cis4);
+  });
+
+  it('falls back to none when the reference note fails to load (AC5)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onReferenceSelected(f3);
+    h.engine.emitNoteError(f3);
+    expect(h.view.lastHeader().referenceNote).toBeNull();
+    expect(h.view.messages.some((message) => message.key === 'noteUnavailable')).toBe(true);
+  });
+
+  it('prunes the reference when the preparation reports it as failed (AC5)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onReferenceSelected(f3);
+    h.core.onRangeSelected({ lowestNote: n('E', 3), highestNote: n('G', 4) }); // contains F3
+    h.engine.resolveNextPreparation([f3]); // preparation reports F3 as broken
+    await flushAsync();
+    expect(h.view.lastHeader().referenceNote).toBeNull();
+    expect(h.view.lastKeyboard().playableNotes.map(formatNote)).not.toContain('F3');
   });
 });
 

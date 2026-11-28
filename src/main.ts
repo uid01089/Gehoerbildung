@@ -60,6 +60,7 @@ const handlers: AppViewHandlers = {
   onGameStart: () => {},
   onGameAbort: () => {},
   onRangeSelected: (_range: PitchRange) => {},
+  onReferenceSelected: (_note: Note | null) => {},
   onLabelsToggled: () => {},
   onHalftonesToggled: () => {},
   onStatisticsToggled: () => {},
@@ -83,6 +84,7 @@ handlers.onKeyRelease = () => core.onKeyRelease();
 handlers.onGameStart = () => core.onGameStart();
 handlers.onGameAbort = () => core.onGameAbort();
 handlers.onRangeSelected = (range) => core.onRangeSelected(range);
+handlers.onReferenceSelected = (note) => core.onReferenceSelected(note);
 handlers.onLabelsToggled = () => core.onLabelsToggled();
 handlers.onHalftonesToggled = () => core.onHalftonesToggled();
 handlers.onStatisticsToggled = () => core.onStatisticsToggled();

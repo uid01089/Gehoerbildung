@@ -91,6 +91,12 @@ export interface SessionState {
   readonly labelsVisible: boolean;
   /** Halftones (black keys) included (REQ-066); default true, not persisted (REQ-056). */
   readonly halftonesIncluded: boolean;
+  /**
+   * Reference tone (REQ-071, H2): sounded before every target playback (round
+   * start and the release replay, REQ-042 AC2); `null` = no reference tone —
+   * the default, session-only (REQ-056), never persisted.
+   */
+  readonly referenceNote: Note | null;
   readonly startPending: boolean;
   /**
    * Statistics view instead of the main view (REQ-067, E11); default false.
@@ -159,6 +165,16 @@ export interface AppCore {
    * unavailability (AC2/AC3).
    */
   onHalftonesToggled(): void;
+  /**
+   * Reference tone selection (REQ-071, flow S11; H1–H3): stores the note
+   * sounded before every target playback (`null` = none, the default). A
+   * display-free session field — NO game restart, no counter change, no
+   * playback stop; it takes effect on the NEXT target order. The core only
+   * accepts notes of the current playable pool (defensive; the view already
+   * disables options outside it) and resets to `null` whenever the reference
+   * loses playability (range change, halftones toggle, broken note — H3).
+   */
+  onReferenceSelected(note: Note | null): void;
   /**
    * Statistics button (REQ-067, flow S9, E11): shows the statistics view
    * instead of the main view. Never a machine event — game state, counters,

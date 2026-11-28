@@ -33,23 +33,26 @@ export type Random = () => number;
  * last held key contact (REQ-042: the target tone replays on release;
  * REQ-065: the free-play release stops the sounding tone — Nutzerentscheid
  * 2026-10-31), and a core-decided end (abort, range change interim, broken
- * target).
+ * target). Like the note pool (DD-7), the reference tone (REQ-071) travels
+ * with the events that produce target playback — the machine stays
+ * configuration-free.
  */
 export type GameEvent =
-  | { kind: 'gameStarted'; notePool: readonly Note[] }
+  | { kind: 'gameStarted'; notePool: readonly Note[]; referenceNote: Note | null }
   | { kind: 'attempt'; note: Note }
-  | { kind: 'keyReleased' }
+  | { kind: 'keyReleased'; referenceNote: Note | null }
   | { kind: 'gameEnded' };
 
 /**
  * Effects executed by the app core (E7); the machine itself stays pure. At
  * most one playback order is emitted per transition (DD-5). Since the
  * Nutzerentscheid 2026-10-31 every normal-flow order is SINGLE-note (REQ-042):
- * the pressed tone on press, the target tone on release — the engine's
- * slot-sequence machinery stays as infrastructure but is dormant in the
- * normal flow (DD-5). `stopPlayback` stops the running playback without a
- * follow-up order (free-play release, REQ-065 AC2/D10) and is no playback
- * order itself.
+ * the pressed tone on press — the engine's slot-sequence machinery only
+ * carries a two-note order when a reference tone is active (REQ-071: the
+ * reference precedes the target as the FIRST slot of the same order; without
+ * a reference the order stays single-note). `stopPlayback` stops the running
+ * playback without a follow-up order (free-play release, REQ-065 AC2/D10) and
+ * is no playback order itself.
  */
 export type GameEffect =
   | { kind: 'playNotes'; notes: readonly Note[] }
@@ -87,7 +90,7 @@ export function reduceGameState(
         effects: [
           { kind: 'counters', event: 'countersReset' },
           { kind: 'counters', event: 'roundStarted' },
-          { kind: 'playNotes', notes: [targetNote] },
+          { kind: 'playNotes', notes: targetOrder(event.referenceNote, targetNote) },
         ],
       };
     }
@@ -97,13 +100,19 @@ export function reduceGameState(
       return reduceAttempt(state, event.note, random);
     case 'keyReleased':
       // Release of the last held key contact (Nutzerentscheid 2026-10-31):
-      // during an open round the target tone sounds again (REQ-042 AC2); in
+      // during an open round the target tone sounds again (REQ-042 AC2) —
+      // preceded by the reference tone when one is active (REQ-071); in
       // free play no reference tone exists, so the release stops the sounding
       // pressed tone via the stopPlayback effect (REQ-065 AC2, D10). The
       // state never changes.
       return state.phase === 'idle'
         ? { state, effects: [{ kind: 'stopPlayback' }] }
-        : { state, effects: [{ kind: 'playNotes', notes: [state.targetNote] }] };
+        : {
+            state,
+            effects: [
+              { kind: 'playNotes', notes: targetOrder(event.referenceNote, state.targetNote) },
+            ],
+          };
     default: {
       const neverEvent: never = event;
       throw new Error(`Unhandled game event kind: ${JSON.stringify(neverEvent)}`);
@@ -192,4 +201,15 @@ function drawTargetNote(notePool: readonly Note[], excludeNote: Note | null, ran
   }
   const index = Math.min(Math.floor(random() * candidates.length), candidates.length - 1);
   return candidates[index];
+}
+
+/**
+ * Target playback order (REQ-071, H1): with an active reference tone the
+ * reference precedes the target as the first slot of the same order (one
+ * Ablöse, REQ-022 — never two tones at once); without one the order stays the
+ * single-note order of the Nutzerentscheid 2026-10-31. Pressed tones are
+ * never affected — the reference sounds only before target playback.
+ */
+function targetOrder(referenceNote: Note | null, targetNote: Note): readonly Note[] {
+  return referenceNote === null ? [targetNote] : [referenceNote, targetNote];
 }

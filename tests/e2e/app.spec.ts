@@ -47,6 +47,21 @@ async function lastTarget(page: Page): Promise<string> {
   return order[0];
 }
 
+/**
+ * Starts a game with an active reference tone and returns [reference, target]:
+ * the reference is the first slot of the order (REQ-071), so the target is the
+ * second tone.
+ */
+async function startGameWithReference(page: Page, reference: string): Promise<string[]> {
+  await page.selectOption('#reference-select', reference);
+  await page.click('#game-start');
+  const order = await lastOrder(page);
+  if (order.length < 2) {
+    throw new Error('Expected a [reference, target] order — is the reference active?');
+  }
+  return order;
+}
+
 /** Picks any rendered key whose note differs from the given one. */
 async function otherNote(page: Page, notThis: string): Promise<string> {
   const notes = await page
@@ -417,6 +432,91 @@ test.describe('halftones toggle (REQ-066, E1–E5)', () => {
       await expect(page.locator(`[data-note="${note}"]`)).toBeEnabled();
     }
     await expect(page.locator('li.key:has([data-note="Fis3"])')).not.toHaveClass(/deactivated/);
+  });
+});
+
+test.describe('reference tone (REQ-071, H1–H3)', () => {
+  test('default state: "Kein Referenzton" selected, target orders stay single-note (AC1, H2)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    await expect(page.locator('#reference-label')).toHaveText('Referenzton');
+    await expect(page.locator('#reference-select')).toHaveValue('');
+    await expect(page.locator('#reference-select option')).toHaveCount(26); // none + F3..F5
+    await expect(page.locator('#reference-select option[value="G4"]')).toBeDisabled(); // outside F3–F4
+    await expect(page.locator('#reference-select option[value="G3"]')).toBeEnabled();
+    await startGame(page);
+    const order = await lastOrder(page);
+    expect(order).toHaveLength(1); // no reference → unchanged target order
+  });
+
+  test('an active reference precedes the target on start and release replay (AC2, H1)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    const [reference, target] = await startGameWithReference(page, 'G3');
+    expect(reference).toBe('G3');
+    expect(await lastOrder(page)).toEqual(['G3', target]);
+    const wrong = await otherNote(page, target);
+    await page.click(`[data-note="${wrong}"]`); // press + release during the round
+    const orders = await playedOrders(page);
+    // The press stays single-note; the release replay keeps the reference.
+    expect(orders.at(-2)).toEqual([wrong]);
+    expect(orders.at(-1)).toEqual(['G3', target]);
+  });
+
+  test('free-play presses are never preceded by the reference (H1)', async ({ page }) => {
+    await page.goto(APP_URL);
+    await page.selectOption('#reference-select', 'G3');
+    await page.click('[data-note="A3"]');
+    const orders = await playedOrders(page);
+    expect(orders).toEqual([['A3']]);
+  });
+
+  test('changing the reference mid-round affects the next replay without touching counters (AC4)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    const target = await startGame(page);
+    await expect(page.locator('#total-counter')).toHaveText('1');
+    await page.selectOption('#reference-select', 'A3');
+    const wrong = await otherNote(page, target);
+    await page.click(`[data-note="${wrong}"]`);
+    const orders = await playedOrders(page);
+    expect(orders.at(-1)).toEqual(['A3', target]); // the replay uses the NEW reference
+    await expect(page.locator('#total-counter')).toHaveText('1'); // unchanged
+    await expect(page.locator('#game-abort')).toBeEnabled(); // round still open
+  });
+
+  test('a range change that excludes the reference re-syncs the select to none (AC5, H3)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    await page.selectOption('#reference-select', 'G3');
+    await page.selectOption('#range-lower-select', 'C4');
+    await page.selectOption('#range-upper-select', 'C5'); // C4–C5: G3 outside
+    await expect(page.locator('#reference-select')).toHaveValue('');
+    await startGame(page);
+    expect(await lastOrder(page)).toHaveLength(1); // pruned reference → single-note order
+  });
+
+  test('deselecting the halftones prunes a black-key reference (AC5)', async ({ page }) => {
+    await page.goto(APP_URL);
+    await page.selectOption('#reference-select', 'Cis4');
+    await expect(page.locator('#reference-select')).toHaveValue('Cis4');
+    await page.locator('#halftones-toggle').uncheck();
+    await expect(page.locator('#reference-select')).toHaveValue('');
+    await expect(page.locator('#reference-select option[value="Cis4"]')).toBeDisabled();
+  });
+
+  test('the reference selection is session-only: a reload resets it (AC1, REQ-056)', async ({
+    page,
+  }) => {
+    await page.goto(APP_URL);
+    await page.selectOption('#reference-select', 'G3');
+    await expect(page.locator('#reference-select')).toHaveValue('G3');
+    await page.reload();
+    await expect(page.locator('#reference-select')).toHaveValue('');
   });
 });
 
