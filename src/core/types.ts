@@ -16,12 +16,24 @@ export type MessageKey =
   | 'noteUnavailable'
   | 'gameAbortedTargetUnavailable'
   | 'tooFewPlayableNotes'
-  | 'statisticsSaveFailed'; // REQ-069 AC4 — storage read/write error (DD-15, max. 1x/session)
+  | 'statisticsSaveFailed' // REQ-069 AC4 — storage read/write error (DD-15, max. 1x/session)
+  | 'soundfontUnavailable'; // REQ-072 — soundfont source not loadable (per source switch)
 
 /** Result of preparing a range: notes whose load/decode failed (REQ-020 AC2). */
 export interface RangePreparation {
   readonly range: PitchRange;
   readonly failedNotes: readonly Note[];
+}
+
+/**
+ * Buffer acquisition boundary behind the engine (REQ-072): the engine owns
+ * playback, scheduling and caching; a loader only knows how to obtain one
+ * tone's PCM data. The `AudioContext` is passed per call — the engine owns
+ * the context lifecycle (iOS unlock dance, design.md §6.4) and a decoded
+ * `AudioBuffer` stays usable across replaced contexts.
+ */
+export interface NoteBufferLoader {
+  loadBuffer(note: Note, context: AudioContext): Promise<AudioBuffer>;
 }
 
 /**
@@ -42,6 +54,15 @@ export interface AudioEngine {
   unlock(): void;
   /** Registers a handler for per-note load/decode failures. */
   onNoteError(handler: (note: Note) => void): void;
+  /**
+   * Switches the tone source at runtime (REQ-072): `null` returns to the
+   * bundled catalog tones, a non-empty id selects a soundfont instrument.
+   * Discards all cached buffers and failure markers; running playback is
+   * stopped by the core before this call.
+   */
+  setSoundSource(sourceId: string | null): void;
+  /** Registers a handler for source-level load failures (REQ-072 AC4). */
+  onSoundSourceError(handler: () => void): void;
 }
 
 /** Build-time manifest of bundled tones (design.md §4.3, DD-9). */
@@ -97,6 +118,11 @@ export interface SessionState {
    * the default, session-only (REQ-056), never persisted.
    */
   readonly referenceNote: Note | null;
+  /**
+   * Sound source (REQ-072): `null` = bundled catalog tones (the default,
+   * session-only per REQ-056); otherwise the soundfont instrument id.
+   */
+  readonly soundSourceId: string | null;
   readonly startPending: boolean;
   /**
    * Statistics view instead of the main view (REQ-067, E11); default false.
@@ -175,6 +201,16 @@ export interface AppCore {
    * loses playability (range change, halftones toggle, broken note — H3).
    */
   onReferenceSelected(note: Note | null): void;
+  /**
+   * Sound source selection (REQ-072, flow S12): switches between the bundled
+   * catalog tones (`null`, the default) and a soundfont instrument. Mirrors
+   * the onRangeSelected flow minus validation: an open round ends (round
+   * interim = free play, DD-6) and a NEW game auto-starts after the fresh
+   * preparation with the recomputed pool; previously broken notes are
+   * rehabilitated (the failure markers belong to the old source). No unlock —
+   * a select change is no audio gesture and never plays.
+   */
+  onSoundSourceSelected(sourceId: string | null): void;
   /**
    * Statistics button (REQ-067, flow S9, E11): shows the statistics view
    * instead of the main view. Never a machine event — game state, counters,

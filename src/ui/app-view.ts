@@ -20,6 +20,7 @@ export interface AppViewHandlers {
   onGameAbort(): void;
   onRangeSelected(range: PitchRange): void;
   onReferenceSelected(note: Note | null): void;
+  onSoundSourceSelected(sourceId: string | null): void;
   onLabelsToggled(): void;
   onHalftonesToggled(): void;
   onStatisticsToggled(): void;
@@ -86,6 +87,8 @@ export class AppView implements AppViewContract {
       upperSelectElement: requireElement<HTMLSelectElement>('range-upper-select'),
       referenceLabelElement: requireElement<HTMLElement>('reference-label'),
       referenceSelectElement: requireElement<HTMLSelectElement>('reference-select'),
+      soundSourceLabelElement: requireElement<HTMLElement>('sound-source-label'),
+      soundSourceSelectElement: requireElement<HTMLSelectElement>('sound-source-select'),
       startButtonElement: requireElement<HTMLButtonElement>('game-start'),
       abortButtonElement: requireElement<HTMLButtonElement>('game-abort'),
       statisticsToggleButtonElement: requireElement<HTMLButtonElement>('statistics-toggle'),

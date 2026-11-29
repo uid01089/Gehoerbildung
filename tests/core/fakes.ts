@@ -23,8 +23,10 @@ export class FakeAudioEngine implements AudioEngine {
   stopPlaybackCalls = 0;
   readonly requestedRanges: PitchRange[] = [];
   readonly playedOrders: Note[][] = [];
+  readonly soundSourceIds: Array<string | null> = [];
 
   private readonly noteErrorHandlers: Array<(note: Note) => void> = [];
+  private readonly soundSourceErrorHandlers: Array<() => void> = [];
   private readonly pendingPreparations: Array<{
     range: PitchRange;
     resolve: (preparation: RangePreparation) => void;
@@ -66,10 +68,25 @@ export class FakeAudioEngine implements AudioEngine {
     this.noteErrorHandlers.push(handler);
   }
 
+  setSoundSource(sourceId: string | null): void {
+    this.soundSourceIds.push(sourceId);
+  }
+
+  onSoundSourceError(handler: () => void): void {
+    this.soundSourceErrorHandlers.push(handler);
+  }
+
   /** Simulates a load/decode failure as the real engine would report it. */
   emitNoteError(note: Note): void {
     for (const handler of this.noteErrorHandlers) {
       handler(note);
+    }
+  }
+
+  /** Simulates a sound-source failure as the real engine would report it once. */
+  emitSoundSourceError(): void {
+    for (const handler of this.soundSourceErrorHandlers) {
+      handler();
     }
   }
 }

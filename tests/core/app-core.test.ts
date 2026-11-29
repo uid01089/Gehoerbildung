@@ -852,3 +852,126 @@ describe('S10 — statistics delete (REQ-070, DD-14)', () => {
     }); // persisted without a throw (C1 regression guard)
   });
 });
+
+describe('sound source selection (REQ-072, flow S12)', () => {
+  const SOUNDFONT_ID = 'test_instrument';
+
+  it('starts with the bundled tones and never touches the source', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    expect(h.view.lastHeader().soundSourceId).toBeNull();
+    expect(h.engine.soundSourceIds).toHaveLength(0);
+  });
+
+  it('switches to a soundfont, stops playback and re-prepares the range', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    const requestedBefore = h.engine.requestedRanges.length;
+    h.core.onSoundSourceSelected(SOUNDFONT_ID);
+    expect(h.engine.soundSourceIds).toEqual([SOUNDFONT_ID]);
+    expect(h.engine.stopPlaybackCalls).toBe(1);
+    expect(h.engine.unlockCalls).toBe(0); // a select change is no audio gesture (H2 pattern)
+    expect(h.engine.requestedRanges).toHaveLength(requestedBefore + 1);
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    expect(h.view.lastKeyboard().playableNotes).toHaveLength(13); // full pool from the new source
+  });
+
+  it('rehabilitates notes that failed under the previous source (AC3)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.engine.emitNoteError(f3); // broken under the bundled source
+    expect(h.view.lastKeyboard().playableNotes).toHaveLength(12);
+    h.core.onSoundSourceSelected(SOUNDFONT_ID);
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    expect(h.view.lastKeyboard().playableNotes).toHaveLength(13); // markers cleared with the source
+  });
+
+  it('treats an identical selection (and the empty string) as a no-op', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onSoundSourceSelected(SOUNDFONT_ID);
+    const stopsAfterSwitch = h.engine.stopPlaybackCalls;
+    const requestedAfterSwitch = h.engine.requestedRanges.length;
+    h.core.onSoundSourceSelected(SOUNDFONT_ID); // identical → no-op
+    h.core.onSoundSourceSelected(''); // normalizes to bundled → real switch
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    expect(h.engine.stopPlaybackCalls).toBe(stopsAfterSwitch + 1); // only the '' switch acted
+    expect(h.engine.requestedRanges).toHaveLength(requestedAfterSwitch + 1);
+    expect(h.engine.soundSourceIds).toEqual([SOUNDFONT_ID, null]);
+  });
+
+  it('ends a running game and auto-restarts after the fresh preparation (AC2-like)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onGameStart(); // 0/1, target F3
+    h.core.onSoundSourceSelected(SOUNDFONT_ID);
+    const interim = h.view.lastHeader();
+    expect(interim.game.phase).toBe('idle');
+    expect(interim.startPending).toBe(true);
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    const header = h.view.lastHeader();
+    expect(header.counters).toEqual({ total: 1, correct: 0 }); // reset + new round started
+    expect(header.game.phase).toBe('firstAttempt');
+    expect(header.startPending).toBe(false);
+    expect(h.engine.playedOrders).toEqual([[f3], [f3]]); // fresh target order from the new source
+  });
+
+  it('stays in free play when no game was active (no auto-start)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onSoundSourceSelected(SOUNDFONT_ID);
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    expect(h.engine.playedOrders).toHaveLength(0);
+    expect(h.view.lastHeader().game.phase).toBe('idle');
+    expect(h.view.lastHeader().startPending).toBe(false);
+  });
+
+  it('reports a source failure once and suppresses per-note blame (AC4)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onSoundSourceSelected(SOUNDFONT_ID);
+    h.engine.emitSoundSourceError(); // the real engine latches this on the first failing tone
+    h.engine.resolveNextPreparation(enumerateRange(DEFAULT_RANGE)); // every range tone failed
+    await flushAsync();
+    expect(h.view.messages.map((message) => message.key)).toEqual(['soundfontUnavailable']);
+    expect(h.view.lastKeyboard().playableNotes).toHaveLength(0); // tones stay excluded
+  });
+
+  it('suppresses the abort message when the target dies with the source (AC4)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onSoundSourceSelected(SOUNDFONT_ID);
+    h.engine.resolveNextPreparation(); // preparation succeeds, pool is full
+    await flushAsync();
+    h.core.onGameStart(); // target F3
+    h.engine.emitSoundSourceError();
+    h.engine.emitNoteError(f3);
+    expect(h.view.messages.map((message) => message.key)).toEqual(['soundfontUnavailable']);
+    expect(h.view.lastHeader().game.phase).toBe('idle'); // game still aborted
+    expect(h.view.lastKeyboard().playableNotes).toHaveLength(12);
+  });
+
+  it('resets the failure latch on the next source switch (AC4)', async () => {
+    const h = createHarness();
+    await startReadySession(h);
+    h.core.onSoundSourceSelected(SOUNDFONT_ID);
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    h.engine.emitSoundSourceError();
+    expect(h.view.messages).toHaveLength(1);
+    h.core.onSoundSourceSelected(null); // back to the bundled tones
+    h.engine.resolveNextPreparation();
+    await flushAsync();
+    expect(h.view.lastKeyboard().playableNotes).toHaveLength(13);
+    h.engine.emitSoundSourceError(); // a failing source after the switch reports again
+    expect(h.view.messages.map((message) => message.key)).toEqual([
+      'soundfontUnavailable',
+      'soundfontUnavailable',
+    ]);
+  });
+});

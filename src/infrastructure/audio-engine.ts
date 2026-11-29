@@ -1,6 +1,11 @@
-import type { AudioEngine, NoteCatalog, RangePreparation } from '../core/types';
+import type { AudioEngine, NoteBufferLoader, NoteCatalog, RangePreparation } from '../core/types';
 import { formatNote, type Note } from '../domain/music/note';
 import { enumerateRange, type PitchRange } from '../domain/music/pitch-range';
+import {
+  DEFAULT_SOUNDFONT_BASE_URL,
+  SoundfontBufferLoader,
+  SoundfontUnavailableError,
+} from './soundfont-loader';
 
 /** Fixed gap between two tones of one ordered sequence (design.md DD-1, OF-A-2). */
 export const SEQUENCE_GAP_SECONDS = 0.4;
@@ -20,6 +25,27 @@ interface ActiveSource {
 }
 
 /**
+ * Tone-data acquisition from the bundled catalog tones (REQ-020/021): one
+ * MP3 file per tone, convention-owned by the {@link NoteCatalog}.
+ */
+export class CatalogBufferLoader implements NoteBufferLoader {
+  private readonly catalog: NoteCatalog;
+
+  constructor(catalog: NoteCatalog) {
+    this.catalog = catalog;
+  }
+
+  async loadBuffer(note: Note, context: AudioContext): Promise<AudioBuffer> {
+    const response = await fetch(this.catalog.filePath(note));
+    if (!response.ok) {
+      throw new Error(`Failed to load ${formatNote(note)}: HTTP ${response.status}`);
+    }
+    const data = await response.arrayBuffer();
+    return context.decodeAudioData(data);
+  }
+}
+
+/**
  * Web Audio implementation of the AudioEngine contract (design.md §6).
  *
  * Pre-decodes ranges (full mode up to {@link LAZY_DECODE_THRESHOLD} tones,
@@ -29,15 +55,24 @@ interface ActiveSource {
  * that never two tones sound at once (REQ-022 AC3); the LAST tone of an order
  * decays naturally. Undecoded tones hold the chain and start as soon as their
  * buffer is ready ("play-when-ready").
+ *
+ * The tone data comes from a swappable {@link NoteBufferLoader} (REQ-072):
+ * bundled catalog tones by default, soundfont instruments on demand. Buffer
+ * cache and failure markers are per source and cleared on every switch.
  */
 export class WebAudioEngine implements AudioEngine {
   private readonly catalog: NoteCatalog;
+  private readonly soundfontBaseUrl: string;
+  private loader: NoteBufferLoader;
   private context: AudioContext | null = null;
   private readonly buffers = new Map<string, AudioBuffer>();
   private readonly failedNoteKeys = new Set<string>();
   private readonly noteErrorHandlers: Array<(note: Note) => void> = [];
+  private readonly soundSourceErrorHandlers: Array<() => void> = [];
   private readonly activeSources = new Set<ActiveSource>();
   private orderRunId = 0;
+  /** Set once the active soundfont source reported a source-level failure (REQ-072). */
+  private sourceFailed = false;
   private silentUnlockBuffer: AudioBuffer | null = null;
   /**
    * Set when a resume attempt failed or did not reach `running`: some iOS
@@ -55,8 +90,10 @@ export class WebAudioEngine implements AudioEngine {
    */
   private contextCreatedInGesture = false;
 
-  constructor(catalog: NoteCatalog) {
+  constructor(catalog: NoteCatalog, soundfontBaseUrl: string = DEFAULT_SOUNDFONT_BASE_URL) {
     this.catalog = catalog;
+    this.soundfontBaseUrl = soundfontBaseUrl;
+    this.loader = new CatalogBufferLoader(catalog);
     // iOS `interrupted` / tab switch: try to recover playback when visible again;
     // failing that, the next user gesture calls unlock() (design.md §6.4).
     if (typeof document !== 'undefined') {
@@ -169,6 +206,40 @@ export class WebAudioEngine implements AudioEngine {
     this.noteErrorHandlers.push(handler);
   }
 
+  /**
+   * Switches the tone source at runtime (REQ-072): `null` returns to the
+   * bundled catalog tones, otherwise a soundfont instrument is loaded from
+   * {@link DEFAULT_SOUNDFONT_BASE_URL} (overridable at composition time).
+   * Cached buffers and failure markers belong to the old source and are
+   * discarded; the source-failure latch resets so a later switch can report
+   * a fresh failure. Running playback is stopped by the core beforehand.
+   */
+  setSoundSource(sourceId: string | null): void {
+    this.loader =
+      sourceId === null
+        ? new CatalogBufferLoader(this.catalog)
+        : new SoundfontBufferLoader(this.soundfontBaseUrl, sourceId);
+    this.buffers.clear();
+    this.failedNoteKeys.clear();
+    this.sourceFailed = false;
+  }
+
+  /** Registers a handler for source-level load failures (REQ-072 AC4). */
+  onSoundSourceError(handler: () => void): void {
+    this.soundSourceErrorHandlers.push(handler);
+  }
+
+  /** Reports a source-level failure once per source (REQ-072 AC4, DD-15 pattern). */
+  private emitSoundSourceError(): void {
+    if (this.sourceFailed) {
+      return;
+    }
+    this.sourceFailed = true;
+    for (const handler of this.soundSourceErrorHandlers) {
+      handler();
+    }
+  }
+
   private async runOrder(runId: number, notes: readonly Note[]): Promise<void> {
     let previous: ActiveSource | null = null;
     let previousStart: number | null = null;
@@ -258,16 +329,16 @@ export class WebAudioEngine implements AudioEngine {
     }
     const context = this.ensureContext();
     try {
-      const response = await fetch(this.catalog.filePath(note));
-      if (!response.ok) {
-        throw new Error(`Failed to load ${key}: HTTP ${response.status}`);
-      }
-      const data = await response.arrayBuffer();
-      const buffer = await context.decodeAudioData(data);
+      const buffer = await this.loader.loadBuffer(note, context);
       this.buffers.set(key, buffer);
       return buffer;
     } catch (error) {
       this.failedNoteKeys.add(key); // no repeated fetch/decode attempts for a broken note
+      if (error instanceof SoundfontUnavailableError) {
+        // The source itself failed — reported once (REQ-072 AC4), while the
+        // per-note failure still excludes every tone from the playable pool.
+        this.emitSoundSourceError();
+      }
       throw error;
     }
   }

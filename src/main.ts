@@ -14,6 +14,7 @@ import type {
 } from './core/types';
 import { WebAudioEngine } from './infrastructure/audio-engine';
 import { NoteCatalog } from './infrastructure/note-catalog';
+import { DEFAULT_SOUNDFONT_BASE_URL } from './infrastructure/soundfont-loader';
 import { InMemoryStatisticsStore, LocalStatisticsStore } from './infrastructure/statistics-storage';
 import { noteManifest } from './infrastructure/generated-note-manifest';
 import { setupTestMode } from './testing/test-adapter';
@@ -26,7 +27,14 @@ import './ui/styles.css';
 
 const testMode = setupTestMode();
 const catalog: NoteCatalogContract = testMode ? testMode.catalog : new NoteCatalog(noteManifest);
-const engine: AudioEngine = testMode ? testMode.engine : new WebAudioEngine(catalog);
+/**
+ * REQ-072: the engine serves the bundled catalog tones by default and can
+ * switch to soundfont instruments from the gleitz CDN at runtime; the base
+ * URL is composition-root configuration.
+ */
+const engine: AudioEngine = testMode
+  ? testMode.engine
+  : new WebAudioEngine(catalog, DEFAULT_SOUNDFONT_BASE_URL);
 const random: Random = testMode ? testMode.random : Math.random;
 
 /**
@@ -61,6 +69,7 @@ const handlers: AppViewHandlers = {
   onGameAbort: () => {},
   onRangeSelected: (_range: PitchRange) => {},
   onReferenceSelected: (_note: Note | null) => {},
+  onSoundSourceSelected: (_sourceId: string | null) => {},
   onLabelsToggled: () => {},
   onHalftonesToggled: () => {},
   onStatisticsToggled: () => {},
@@ -85,6 +94,7 @@ handlers.onGameStart = () => core.onGameStart();
 handlers.onGameAbort = () => core.onGameAbort();
 handlers.onRangeSelected = (range) => core.onRangeSelected(range);
 handlers.onReferenceSelected = (note) => core.onReferenceSelected(note);
+handlers.onSoundSourceSelected = (sourceId) => core.onSoundSourceSelected(sourceId);
 handlers.onLabelsToggled = () => core.onLabelsToggled();
 handlers.onHalftonesToggled = () => core.onHalftonesToggled();
 handlers.onStatisticsToggled = () => core.onStatisticsToggled();

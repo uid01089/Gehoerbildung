@@ -66,6 +66,13 @@ export class AppCore implements AppCoreContract {
   private readonly unavailableNoteKeys = new Set<string>();
   /** DD-15: the storage-failure message is shown at most once per session. */
   private statisticsErrorReported = false;
+  /**
+   * Set when the engine reported a sound-source failure (REQ-072 AC4): the
+   * root-cause message is then already shown and per-note failure messages
+   * are suppressed (the tones themselves are still excluded). Reset only on
+   * a sound source switch — the engine's latch is per source as well.
+   */
+  private soundSourceFailureReported = false;
   private session: SessionState = {
     range: DEFAULT_RANGE,
     game: { phase: 'idle' },
@@ -74,6 +81,7 @@ export class AppCore implements AppCoreContract {
     labelsVisible: true,
     halftonesIncluded: true, // REQ-066 default: black keys included, session-only (REQ-056)
     referenceNote: null, // REQ-071 default: no reference tone, session-only (REQ-056, H2)
+    soundSourceId: null, // REQ-072 default: bundled catalog tones, session-only (REQ-056)
     startPending: false,
     statisticsVisible: false, // REQ-067 (E11): the main view is shown first
     statisticsClearPending: false, // REQ-070 AC1 (DD-14): no confirmation open
@@ -97,6 +105,7 @@ export class AppCore implements AppCoreContract {
     this.clock = dependencies.clock ?? (() => new Date());
     this.availableNoteKeys = new Set(dependencies.catalog.availableNotes().map(formatNote));
     dependencies.engine.onNoteError((note) => this.handleNoteError(note));
+    dependencies.engine.onSoundSourceError(() => this.handleSoundSourceError());
   }
 
   /**
@@ -293,6 +302,38 @@ export class AppCore implements AppCoreContract {
     }
     this.session = { ...this.session, referenceNote: note };
     this.view.renderHeader(this.session); // re-syncs the select control (DD-4)
+  }
+
+  /**
+   * Sound source selection (REQ-072, flow S12): switches between the bundled
+   * catalog tones (`null`, the default) and a soundfont instrument. Mirrors
+   * the onRangeSelected flow minus validation: an open round ends (round
+   * interim = free play, DD-6 analogue) and a NEW game auto-starts once the
+   * fresh preparation completes with the recomputed pool (startPending).
+   * Previously unavailable notes are rehabilitated — their failure markers
+   * belong to the previous source. No unlock (a select change is no audio
+   * gesture, H2 pattern); an identical selection is a no-op.
+   */
+  onSoundSourceSelected(sourceId: string | null): void {
+    const normalized = sourceId === '' ? null : sourceId;
+    if (normalized === this.session.soundSourceId) {
+      return; // identical selection: no change, no render (REQ-063 pattern)
+    }
+    const gameWasActive = this.session.game.phase !== 'idle';
+    if (gameWasActive) {
+      this.dispatch({ kind: 'gameEnded' }); // round interim = free play (DD-6 analogue)
+    }
+    this.session = {
+      ...this.session,
+      soundSourceId: normalized,
+      startPending: this.session.startPending || gameWasActive,
+    };
+    this.soundSourceFailureReported = false;
+    this.unavailableNoteKeys.clear(); // markers belong to the previous source (REQ-072 AC3)
+    this.view.renderHeader(this.session); // pool re-syncs at preparation completion
+    this.engine.stopPlayback(); // S4/DD-10 precedent: every configuration change stops
+    this.engine.setSoundSource(normalized);
+    this.beginPreparation(this.session.range);
   }
 
   /**
@@ -494,7 +535,11 @@ export class AppCore implements AppCoreContract {
       this.completedPreparationRunId = runId;
       for (const failedNote of preparation.failedNotes) {
         this.unavailableNoteKeys.add(formatNote(failedNote));
-        this.view.showMessage('noteUnavailable', failedNote);
+        if (!this.soundSourceFailureReported) {
+          // REQ-072 AC4: when the sound source itself failed, its root-cause
+          // message is already shown — individual tones are not blamed too.
+          this.view.showMessage('noteUnavailable', failedNote);
+        }
       }
       this.session = {
         ...this.session,
@@ -527,13 +572,29 @@ export class AppCore implements AppCoreContract {
       playableNotes: this.computePlayableNotes(this.session.range),
     };
     this.pruneReference(this.session.playableNotes); // REQ-071 AC5: broken reference → none
-    this.view.showMessage('noteUnavailable', note);
+    if (!this.soundSourceFailureReported) {
+      // REQ-072 AC4: the sound-source failure already named the root cause.
+      this.view.showMessage('noteUnavailable', note);
+    }
     const game = this.session.game;
     if (game.phase !== 'idle' && notesEqual(game.targetNote, note)) {
       this.dispatch({ kind: 'gameEnded' });
-      this.view.showMessage('gameAbortedTargetUnavailable');
+      if (!this.soundSourceFailureReported) {
+        this.view.showMessage('gameAbortedTargetUnavailable');
+      }
     }
     this.view.renderHeader(this.session);
     this.view.renderKeyboard(this.session);
+  }
+
+  /**
+   * Sound source failure (REQ-072 AC4, DD-15 pattern): the engine latches
+   * per source and emits once, so this shows one German root-cause message
+   * and from then on suppresses the per-note failure messages of the broken
+   * source. The tones stay excluded from the pool via the regular machinery.
+   */
+  private handleSoundSourceError(): void {
+    this.soundSourceFailureReported = true;
+    this.view.showMessage('soundfontUnavailable');
   }
 }
