@@ -59,6 +59,7 @@ export const SOUNDFONT_INSTRUMENTS: readonly SoundfontInstrumentOption[] = [
   { id: 'flute', label: 'Querflöte' },
   { id: 'marimba', label: 'Marimba' },
   { id: 'music_box', label: 'Spieluhr' },
+  { id: 'trombone', label: 'Posaune' },
   { id: 'vibraphone', label: 'Vibraphon' },
 ];
 
